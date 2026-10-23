@@ -372,6 +372,7 @@ dependencies = [
  "rand_chacha",
  "rayon",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
