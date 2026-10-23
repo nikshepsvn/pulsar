@@ -1,0 +1,513 @@
+<title>Pulsar</title>
+<meta name="description" content="Pulsar is a research blockchain where GPUs earn voting power by doing useful matrix math, and blocks finalize in about a fifth of a second.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: dark;
+  --ground: #090b0f;
+  --ground-2: #10141b;
+  --ground-3: #1a212b;
+  --deep: #040507;
+  --ink: #e9edf2;
+  --soft: #a3adba;
+  --paper: #e9edf2;
+  --paper-2: #d8dfe7;
+  --paper-ink: #0b0d11;
+  --paper-soft: #4b5462;
+  --ice: #d3e9f7;
+  --slate: #1d2633;
+  --accent: #8fd3ff;
+  --accent-ink: #061019;
+  --ok: #8fd3ff;
+  --bad: #ff8f7a;
+  --m: clamp(16px, 2vw, 28px);
+  --gap: clamp(120px, 14vw, 200px);
+  --fs-small: 15px;
+  --fs-body: 18px;
+  --fs-lead: 22px;
+  --fs-head: clamp(40px, 5vw, 80px);
+  --fs-display: clamp(56px, 9.4vw, 176px);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --display: "Newsreader", "Iowan Old Style", Georgia, serif;
+  font-family: var(--display);
+  font-optical-sizing: auto;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--display); font-size: var(--fs-body); line-height: 1.55; font-weight: 400; overflow-x: hidden; }
+img, canvas { display: block; max-width: 100%; }
+a { color: inherit; text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+button, input { font: inherit; color: inherit; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.num { font-variant-numeric: tabular-nums lining-nums; }
+
+/* Buttons: square corners, one flat fill, decided once. */
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 26px; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-size: 1.0625rem; font-weight: 500; border: 0; cursor: pointer; transition: transform 160ms var(--ease-out), background-color 160ms; }
+.btn:hover { background: #b5e2ff; }
+.btn:active { transform: translateY(1px) scale(0.98); }
+
+/* ---------- Hero: the sentence is the layout ---------- */
+.hero { min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto auto; padding: 18px var(--m) 44px; }
+.bar { display: flex; justify-content: space-between; align-items: baseline; font-size: var(--fs-small); }
+.bar nav { display: flex; gap: 22px; }
+.bar a { text-decoration: none; }
+.bar a:hover { text-decoration: underline; }
+.wordmark { font-weight: 500; letter-spacing: -0.01em; }
+.sentence { align-self: center; display: flex; align-items: baseline; gap: 0.2em; font-size: var(--fs-display); font-weight: 300; letter-spacing: -0.035em; line-height: 1; white-space: nowrap; }
+.strip { flex: 1; min-width: 2.2em; height: 0.7em; border-radius: 14px; background: var(--ground-2); overflow: hidden; position: relative; }
+.strip canvas { width: 100%; height: 100%; }
+.hero .btn { justify-self: center; margin-top: 8px; }
+.support { justify-self: center; text-align: center; max-width: 46ch; margin-top: 56px; font-size: var(--fs-lead); }
+
+/* ---------- Intro: one pinned statement, photographs pass behind it ---------- */
+.intro { display: grid; grid-template-columns: repeat(12, 1fr); column-gap: 24px; padding: 0 var(--m); margin-top: calc(var(--gap) * 0.4); }
+.pin { grid-column: 1 / span 6; position: sticky; top: 0; height: 100svh; align-self: start; display: grid; align-items: center; }
+.pin-note { margin-top: 28px; max-width: 34ch; font-size: var(--fs-body); color: var(--soft); }
+.statement { max-width: 19em; font-size: clamp(24px, 2.5vw, 36px); line-height: 1.25; font-weight: 400; letter-spacing: -0.01em; }
+.passes { grid-column: 7 / -1; padding: 12svh 0 8svh; display: grid; grid-template-columns: 1fr 1fr; gap: 8svh 24px; align-items: start; }
+.pass { margin: 0; }
+.pass .frame { overflow: hidden; background: var(--ground-2); }
+.pass img { width: 100%; height: 100%; object-fit: cover; transform: scale(1.12); will-change: transform; }
+.pass figcaption { margin-top: 12px; font-size: var(--fs-small); line-height: 1.45; color: var(--soft); max-width: 40ch; }
+.p1 .frame, .p2 .frame { aspect-ratio: 4 / 5; }
+.p2 { margin-top: 12svh; }
+.p3 .frame, .p4 .frame { aspect-ratio: 1; }
+.p4 { margin-top: 8svh; }
+.p5 { grid-column: 1 / span 2; } .p5 .frame { aspect-ratio: 16 / 9; }
+.pass video { width: 100%; height: 100%; object-fit: cover; }
+
+/* ---------- Showcase: the ticket on the left, the verdict on the right ---------- */
+.check { position: relative; display: grid; grid-template-columns: 1fr 1fr; margin-top: var(--gap); }
+.check .field { min-height: 92svh; padding: 18svh var(--m) 140px; }
+.check .dark { background: var(--deep); }
+.check .light { background: var(--paper); color: var(--paper-ink); display: grid; justify-items: center; align-content: start; }
+.ticket { max-width: 34ch; margin-left: calc(100% / 12); font-size: var(--fs-lead); line-height: 1.75; }
+.ticket input { background: var(--ground-3); border: 0; border-radius: 3px; padding: 0 6px; color: var(--ink); font-variant-numeric: tabular-nums; transition: background-color 160ms; }
+.ticket input:hover { background: #253040; }
+.ticket input:focus { background: #2a3646; outline: 2px solid var(--accent); outline-offset: 1px; }
+.ticket input[type="number"] { width: 3.4ch; -moz-appearance: textfield; appearance: textfield; text-align: center; }
+.ticket input.wide { width: 4.4ch; }
+.ticket input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.ticket input.hex { width: 11ch; }
+.examples { max-width: 34ch; margin: 36px 0 0 calc(100% / 12); display: flex; flex-wrap: wrap; gap: 10px 10px; font-size: 16px; }
+.examples p { flex-basis: 100%; color: var(--soft); }
+.examples button { background: var(--ground-3); border: 0; padding: 9px 14px; cursor: pointer; text-align: left; transition: background-color 160ms, transform 160ms var(--ease-out); }
+.examples button:hover { background: #253040; }
+.examples button:active { transform: scale(0.97); }
+.examples button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.split-head { position: absolute; left: 0; right: 0; bottom: 32px; display: grid; grid-template-columns: 1fr 1fr; font-size: var(--fs-head); font-weight: 300; letter-spacing: -0.03em; line-height: 1; pointer-events: none; }
+.split-head span:first-child { padding-left: var(--m); color: var(--ink); }
+.split-head span:last-child { padding-right: var(--m); text-align: right; color: var(--paper-ink); }
+
+/* The verifier is a real interface fragment: its own small borders and type sizes apply. */
+.verifier { width: min(500px, 100%); font-size: 16px; line-height: 1.45; }
+.verdict { font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 500; }
+.verifier[data-verdict]:not([data-verdict="valid"]) .verdict { color: #9a2a12; }
+.why { margin-top: 10px; color: var(--paper-soft); max-width: 46ch; min-height: 4.4em; }
+.product { display: grid; grid-template-columns: 128px 1fr; gap: 16px; align-items: end; margin-top: 18px; transition: opacity 200ms; }
+.verifier:not(.has-product) .product { opacity: 0.25; }
+.product canvas { width: 128px; height: 128px; image-rendering: pixelated; background: #0b0d11; }
+.product p { font-size: var(--fs-small); color: var(--paper-soft); }
+.steps { list-style: none; margin-top: 20px; border-top: 1px solid #c3ccd7; } /* taste-skill-ignore: rows of the data-ui verifier, a real interface list */
+.steps li { display: grid; grid-template-columns: 14px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #c3ccd7; font-size: var(--fs-small); } /* taste-skill-ignore: verifier rows */
+.steps .mark { width: 10px; height: 10px; border-radius: 50%; background: #1f6fa8; }
+.steps .bad .mark { background: #c2391b; }
+.steps .bad { color: #9a2a12; font-weight: 500; }
+.steps .ms { font-variant-numeric: tabular-nums; color: var(--paper-soft); }
+.vfoot { margin-top: 14px; font-size: var(--fs-small); }
+.vfoot strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ---------- How it works: one slider drives both fields ---------- */
+.stages { position: relative; display: grid; grid-template-columns: 1fr 1fr; margin-top: var(--gap); min-height: 88svh; }
+.stages .clause-field { background: var(--ground-3); padding: 12svh var(--m) 180px; }
+.stages .frag-field { background: var(--ground-2); display: grid; place-items: center; padding: 10svh var(--m) 180px; }
+.clauses { display: grid; font-size: var(--fs-head); line-height: 1.02; letter-spacing: -0.03em; font-weight: 300; max-width: 11em; }
+.clauses > span, .frags > div { grid-area: 1 / 1; opacity: 0; visibility: hidden; transition: opacity 200ms, visibility 0s 200ms; }
+.clauses > span.is-on, .frags > div.is-on { opacity: 1; visibility: visible; transition: opacity 200ms; }
+.clause-note { margin-top: 36px; max-width: 36ch; font-size: var(--fs-body); }
+.clause-note > p { grid-area: 1 / 1; opacity: 0; visibility: hidden; transition: opacity 200ms; }
+.clause-note > p.is-on { opacity: 1; visibility: visible; }
+.clause-note { display: grid; }
+.frags { display: grid; width: min(460px, 100%); }
+.frags > div { align-self: start; }
+.frag { background: var(--ground); padding: 22px; font-size: 16px; line-height: 1.45; border-radius: 4px; }
+.frag .t { font-size: var(--fs-lead); font-weight: 500; margin-bottom: 4px; }
+.frag .sub { color: var(--soft); font-size: var(--fs-small); }
+.frag dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; margin-top: 16px; font-size: var(--fs-small); }
+.frag dt { color: var(--soft); }
+.frag dd { text-align: right; font-variant-numeric: tabular-nums; }
+.jobfig { display: grid; grid-template-columns: 150px 1fr; gap: 16px; align-items: end; margin-top: 16px; }
+.grid64 { width: 150px; height: 150px; image-rendering: pixelated; background: var(--ground); }
+.jobfig p { font-size: var(--fs-small); color: var(--soft); }
+.vest { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; margin-top: 16px; height: 34px; }
+.vest i { background: var(--accent); }
+.vest i.spent { background: var(--ground-3); }
+.timeline { position: relative; height: 64px; margin-top: 18px; }
+.timeline .track { position: absolute; left: 0; right: 0; top: 26px; height: 6px; background: var(--ground-3); }
+.timeline .tick { position: absolute; top: 18px; width: 6px; height: 22px; background: var(--accent); transform: translateX(-3px); }
+.timeline .tick.dim { background: var(--soft); }
+.slider { position: absolute; left: var(--m); right: var(--m); bottom: 40px; }
+.rail { position: relative; height: 40px; }
+.rail .track, .rail .fill { position: absolute; left: 0; top: 16px; height: 8px; }
+.rail .track { right: 0; background: #3a4554; }
+.rail .fill { width: var(--fill, 0%); background: var(--ink); transition: width 200ms var(--ease-out); }
+#stage-range { position: relative; width: 100%; height: 40px; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+#stage-range::-webkit-slider-runnable-track { height: 8px; background: transparent; }
+#stage-range::-moz-range-track { height: 8px; background: transparent; }
+#stage-range::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; margin-top: -12px; background: var(--accent); border: 0; border-radius: 0; transition: transform 160ms var(--ease-out); }
+#stage-range::-moz-range-thumb { width: 32px; height: 32px; background: var(--accent); border: 0; border-radius: 0; }
+#stage-range:active::-webkit-slider-thumb { transform: scale(1.12); }
+.stage-names { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 6px; font-size: var(--fs-small); color: var(--soft); }
+.stage-names li { cursor: pointer; transition: color 200ms; }
+.stage-names li:nth-child(2) { text-align: center; transform: translateX(-16.6%); }
+.stage-names li:nth-child(3) { text-align: center; transform: translateX(16.6%); }
+.stage-names li:last-child { text-align: right; }
+.stage-names li.is-on { color: var(--ink); }
+
+/* ---------- Features: one benefit per flat field ---------- */
+.fields { margin-top: var(--gap); }
+.feat { position: relative; min-height: 76svh; padding: var(--m); display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: auto 1fr auto; }
+.feat .why-p { grid-column: 8 / span 4; grid-row: 1; max-width: 30ch; padding-top: 8svh; font-size: var(--fs-body); line-height: 1.55; }
+.feat .phrase { grid-column: 1 / -1; grid-row: 3; font-size: var(--fs-display); line-height: 0.92; letter-spacing: -0.04em; font-weight: 500; max-width: 9em; }
+.feat.mirror .why-p { grid-column: 2 / span 4; }
+.feat.mirror .phrase { justify-self: end; text-align: right; }
+.f1 { background: var(--paper); color: var(--paper-ink); }
+.f2 { background: var(--slate); color: var(--ink); }
+.f3 { background: var(--ice); color: var(--paper-ink); }
+.f4 { background: var(--ground-2); color: var(--ink); }
+.feat .kind { display: block; margin-top: 14px; font-size: var(--fs-small); }
+
+/* ---------- Stats: a ledger aligned on the decimal point ---------- */
+.stats { margin-top: var(--gap); padding: 0 var(--m); display: grid; grid-template-columns: repeat(12, 1fr); align-items: center; }
+.stats h2 { grid-column: 1 / span 5; font-size: var(--fs-head); line-height: 1.02; letter-spacing: -0.03em; font-weight: 300; }
+.stats h2 span { display: block; }
+.stats h2 span:first-child { color: var(--soft); }
+.ledger { grid-column: 7 / -1; display: grid; row-gap: 60px; }
+.row { --fig: clamp(56px, 5.6vw, 96px); display: grid; grid-template-columns: 1.65em 1.85em 1fr; align-items: start; font-size: var(--fig); }
+.row .w, .row .d { line-height: 1; font-variant-numeric: tabular-nums lining-nums; letter-spacing: -0.02em; font-weight: 300; }
+.row .w { text-align: right; }
+.row .cap { padding: calc(var(--fig) * 0.16) 0 0 20px; font-size: var(--fs-small); line-height: 1.4; max-width: 34ch; }
+.row .cap em { font-style: normal; color: var(--soft); }
+
+/* ---------- FAQ: wide heading, indented questions ---------- */
+.faq { margin-top: var(--gap); padding: 0 var(--m); display: grid; grid-template-columns: repeat(12, 1fr); }
+.faq h2 { grid-column: 1 / -1; font-size: var(--fs-head); line-height: 1; letter-spacing: -0.035em; font-weight: 300; }
+.qs { grid-column: 5 / -1; margin-top: 80px; display: grid; row-gap: 12px; }
+.qs details { --bleed: min(24px, var(--m)); padding: 12px var(--bleed); margin: 0 calc(-1 * var(--bleed)); transition: background-color 200ms; }
+.qs details[open] { background: var(--ground-3); padding-bottom: 24px; }
+.qs summary { list-style: none; display: grid; grid-template-columns: 1fr 24px; gap: 16px; align-items: center; font-size: var(--fs-lead); cursor: pointer; }
+.qs summary::-webkit-details-marker { display: none; }
+.qs summary:hover { color: #fff; }
+.chev { width: 14px; height: 14px; position: relative; justify-self: end; transition: transform 200ms var(--ease-out); }
+.chev::before, .chev::after { content: ""; position: absolute; top: 5px; width: 9px; height: 2px; background: currentColor; }
+.chev::before { left: 0; transform: rotate(45deg); }
+.chev::after { right: 0; transform: rotate(-45deg); }
+details[open] .chev { transform: rotate(180deg); }
+.qs .a { margin-top: 14px; max-width: 52ch; font-size: var(--fs-body); line-height: 1.6; }
+.qs .a + .a { margin-top: 10px; }
+
+/* ---------- Close and footer: the page's colours flip ---------- */
+.close { margin-top: var(--gap); background: var(--paper); color: var(--paper-ink); overflow: hidden; }
+.cta { min-height: 92svh; display: grid; grid-template-rows: 1fr auto; padding: 14svh var(--m) 40px; }
+.cta h2 { font-size: var(--fs-display); line-height: 0.9; letter-spacing: -0.045em; font-weight: 400; max-width: 7.5em; }
+.cta .base { display: grid; grid-template-columns: repeat(12, 1fr); align-items: end; }
+.cta .base p { grid-column: 1 / span 5; font-size: var(--fs-lead); line-height: 1.45; }
+.cta .base .btn { grid-column: 10 / -1; justify-self: end; min-height: 56px; background: var(--paper-ink); color: var(--paper); }
+.cta .base .btn:hover { background: #26303d; }
+.foot { position: relative; min-height: 100svh; padding: 160px var(--m) 0; display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: auto 1fr auto auto; }
+.invite { grid-column: 1 / span 7; }
+.invite p { font-size: var(--fs-head); line-height: 1; letter-spacing: -0.035em; font-weight: 400; max-width: 8em; }
+.invite .btn { margin-top: 28px; background: var(--paper-ink); color: var(--paper); }
+.invite .btn:hover { background: #26303d; }
+.links { grid-column: 10 / -1; list-style: none; display: grid; gap: 8px; align-content: start; font-size: var(--fs-body); }
+.legal { grid-column: 1 / -1; grid-row: 3; display: flex; justify-content: space-between; gap: 24px; margin-top: 96px; font-size: 13px; line-height: 1.5; color: var(--paper-soft); padding-bottom: 10px; }
+.legal p:first-child { max-width: 72ch; }
+.giant { grid-column: 1 / -1; grid-row: 4; font-size: 30vw; line-height: 0.8; font-weight: 500; letter-spacing: -0.06em; white-space: nowrap; transform: translateY(26%); margin-left: -0.04em; }
+
+/* ---------- Motion: entrances rise once; the hero strip opens like a shutter ---------- */
+/* Everything is visible at rest; motion only plays once something is on screen. */
+@media (prefers-reduced-motion: no-preference) {
+  .js .strip { clip-path: inset(0 100% 0 0); transition: clip-path 1100ms var(--ease-in-out) 250ms; }
+  .js .strip.is-in { clip-path: inset(0 0 0 0); }
+  .js .hero .w { display: inline-block; animation: settle 1000ms var(--ease-out) both; }
+  .js .hero .w:last-child { animation-delay: 120ms; }
+  .js [data-reveal].is-in .rise { animation: rise 850ms var(--ease-out) var(--d, 0ms) both; }
+}
+@keyframes settle { from { transform: translateY(0.18em); } }
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } }
+
+@media (max-width: 1000px) {
+  .intro { display: block; }
+  .pin { position: static; height: auto; padding: 0 0 48px; }
+  .passes { padding: 0; }
+  .stats { display: block; }
+  .stats h2 { margin-bottom: 48px; }
+}
+
+/* ---------- Phone: each section restacks as its own composition ---------- */
+@media (max-width: 760px) {
+  .bar nav a:first-child { display: none; }
+  .sentence { flex-direction: column; align-items: stretch; gap: 14px; font-size: 18vw; white-space: normal; }
+  .sentence .w:last-child { white-space: nowrap; }
+  .strip { flex: none; width: 100%; height: auto; aspect-ratio: 2 / 1; min-width: 0; }
+  .hero { grid-template-rows: auto 1fr auto auto; }
+  .hero .btn { justify-self: stretch; margin-top: 32px; }
+  .support { margin-top: 28px; font-size: 16px; }
+  .intro { padding: 0 20px; }
+  .statement { font-size: min(6.4vw, 24px); }
+  .passes { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 12px; padding: 0; }
+  .p2, .p4 { margin-top: 48px; }
+  .check, .stages { grid-template-columns: 1fr; }
+  .check .field { min-height: 62svh; padding: 48px 20px 64px; }
+  .ticket, .examples { margin-left: 0; max-width: none; font-size: 18px; }
+  .examples { font-size: 16px; }
+  .check .dark { order: 1; padding-bottom: 32px; }
+  .check .light { order: 4; padding-top: 28px; }
+  .split-head { position: static; display: contents; }
+  .split-head span { display: block; font-size: 11vw; padding: 0 20px; }
+  .split-head span:first-child { order: 2; background: var(--deep); padding: 8px 20px 20px; }
+  .split-head span:last-child { order: 3; background: var(--paper); text-align: left; padding: 20px 20px 0; }
+  .stages .frag-field { order: -1; padding: 40px 20px 28px; min-height: 46svh; }
+  .stages .clause-field { padding: 40px 20px 48px; }
+  .clauses { font-size: 9vw; }
+  .stages { display: flex; flex-direction: column; background: var(--ground-2); }
+  .slider { display: contents; }
+  .rail { order: 0; margin: 0 20px 24px; }
+  .stages .clause-field { order: 1; }
+  .stage-names { order: 2; margin: 0; padding: 0 20px 40px; background: var(--ground-3); }
+  #stage-range::-webkit-slider-thumb { width: 40px; height: 40px; margin-top: -16px; }
+  .stage-names { grid-template-columns: 1fr 1fr; gap: 4px; font-size: 15px; }
+  .stage-names li:nth-child(n) { text-align: left; transform: none; }
+  .feat { min-height: 64svh; display: flex; flex-direction: column; justify-content: space-between; padding: 20px; }
+  .feat .why-p, .feat.mirror .why-p { padding-top: 0; max-width: 80%; font-size: 16px; }
+  .feat.mirror .why-p { align-self: flex-end; text-align: right; }
+  .feat .phrase, .feat.mirror .phrase { font-size: 13vw; justify-self: start; align-self: flex-start; text-align: left; }
+  .stats { display: block; padding: 0 20px; }
+  .stats h2 { font-size: 28px; margin-bottom: 36px; }
+  .ledger { row-gap: 72px; }
+  .row { --fig: 15vw; grid-template-columns: 1.65em 1fr; }
+  .row .cap { padding: 6px 0 0; }
+  .row .cap { grid-column: 1 / -1; padding: 6px 0 0; font-size: 15px; }
+  .faq { display: block; padding: 0 20px; }
+  .faq h2 { font-size: 10vw; }
+  .qs { margin-top: 48px; row-gap: 8px; }
+  .qs details { margin: 0 -20px; padding: 12px 20px; }
+  .qs summary { font-size: 19px; }
+  .qs .a { font-size: 16px; }
+  .cta { min-height: 80svh; padding: 64px 20px 20px; }
+  .cta h2 { font-size: 15vw; }
+  .cta .base { display: grid; grid-template-columns: 1fr; gap: 24px; }
+  .cta .base p, .cta .base .btn { grid-column: 1; font-size: 17px; }
+  .cta .base .btn { justify-self: stretch; }
+  .foot { display: flex; flex-direction: column; padding: 96px 20px 0; min-height: 90svh; }
+  .invite p { font-size: 11vw; }
+  .invite .btn { width: 100%; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 32px; font-size: 15px; }
+  .legal { flex-direction: column; gap: 8px; font-size: 13px; margin-top: auto; padding-top: 48px; }
+  .giant { font-size: 34vw; transform: translateY(24%); }
+}
+</style>
+
+<section class="hero" id="top">
+  <header class="bar">
+    <a class="wordmark" href="#top">Pulsar</a>
+    <nav aria-label="Primary"><a href="#check">Check a ticket</a><a href="{{url.whitepaper}}">Whitepaper</a></nav>
+  </header>
+  <h1 class="sentence">
+    <span class="w">Every</span>
+    <span class="strip" title="Blocks from the seven-node devnet, replayed at the times they finalized"><canvas id="beam" aria-hidden="true"></canvas><span class="vh">pulse</span></span>
+    <span class="w">is a block.</span>
+  </h1>
+  <a class="btn" href="#check">Check a real ticket</a>
+  <p class="support">Pulsar is a research blockchain where GPUs earn voting power by doing useful matrix math. Each pulse above is a block our seven-node devnet finalized, replayed at real speed: median {{dev7.fin_p50}} ms.</p>
+</section>
+
+<section class="intro" aria-label="Two clocks">
+  <div class="pin"><div><p class="statement">Arecibo, 1974: a pulsar is found keeping two clocks, a 59 ms spin and a 7.75-hour orbit. Pulsar keeps both.</p><p class="pin-note">Blocks ride the fast clock. GPU work rides the slow one: an hour of mining decides who votes in the hour after next.</p></div></div>
+  <div class="passes">
+    <figure class="pass p1"><div class="frame"><img src="img/arecibo-radiotelescopio-sju-06-2019-7472.jpg" alt="The Arecibo radio telescope's dish in the Puerto Rican forest, with its receiver platform hanging on cables above it" loading="lazy" width="1600" height="1066"></div><figcaption>Arecibo Observatory, Puerto Rico, 2019. The first binary pulsar, PSR B1913+16, was found here in 1974.</figcaption></figure>
+    <figure class="pass p2"><div class="frame"><img src="img/pioneer-plaque-pulsar-map.jpg" alt="Engraved lines radiating from the Sun to fourteen pulsars, each line marked with that pulsar's period in binary" loading="lazy" width="1060" height="1400" style="object-position: 50% 45%"></div><figcaption>The pulsar map on the Pioneer 10 plaque, 1972: the Sun's position given by the periods of fourteen pulsars, written in binary.</figcaption></figure>
+    <figure class="pass p5"><div class="frame"><video autoplay muted loop playsinline preload="metadata" poster="img/bp-crucis-pulsar-poster.jpg" width="854" height="480" aria-label="Animation: a small pulsar, its beam sweeping, swings close past a bright blue star that sheds a stream of gas"><source src="img/bp-crucis-pulsar.webm" type="video/webm"></video></div><figcaption>A NASA visualization of BP Crucis: a pulsar near closest approach to its companion, a blue hypergiant 40 times the Sun’s mass. Spin and orbit, one system.</figcaption></figure>
+    <figure class="pass p3"><div class="frame"><img src="img/crab-nebula.jpg" alt="The Crab Nebula: orange and green filaments around a pale blue core" loading="lazy" width="1600" height="1600"></div><figcaption>The Crab Nebula. Its pulsar turns about thirty times a second.</figcaption></figure>
+    <figure class="pass p4"><div class="frame"><img src="img/vela-pulsar-14039782592.jpg" alt="The Vela pulsar's wind nebula in X-rays, a violet cloud with arcs, among orange stars" loading="lazy" width="1600" height="1285" style="object-position: 38% 50%"></div><figcaption>The Vela pulsar's wind nebula, from Chandra X-ray data.</figcaption></figure>
+  </div>
+</section>
+
+<section class="check" id="check" aria-labelledby="check-head">
+  <div class="field dark" data-reveal>
+    <form id="ticket-form" class="ticket rise" data-ui autocomplete="off" spellcheck="false">
+      <p>A ticket for the slice at row block <input name="i" type="number" min="0" aria-label="Row block" value="{{ticket.i}}">, column block <input name="j" type="number" min="0" aria-label="Column block" value="{{ticket.j}}"> and chunk <input name="l" type="number" min="0" aria-label="Chunk" value="{{ticket.l}}"> of a 4096 × 4096 multiply, mined by <input name="miner" class="hex" aria-label="Miner key, 64 hex digits" value=""> in the epoch whose beacon is <input name="beacon" class="hex" aria-label="Epoch beacon, 64 hex digits" value="">. Its A block opens with the number <input name="a0" type="number" class="wide" aria-label="First input number of the A block" value="">, then 32,767 more inputs and two Merkle paths: {{ticket.bytes}} bytes in all.</p>
+    </form>
+    <div class="examples rise">
+      <p>Try a forgery:</p>
+      <button type="button" data-example="input" aria-pressed="false">Change one input</button>
+      <button type="button" data-example="chunk" aria-pressed="false">Claim the next chunk</button>
+      <button type="button" data-example="epoch" aria-pressed="false">Replay it next epoch</button>
+      <button type="button" data-example="steal" aria-pressed="false">Steal it as another miner</button>
+      <button type="button" data-example="real" aria-pressed="true">Put the real ticket back</button>
+    </div>
+  </div>
+  <div class="field light" data-reveal>
+    <div id="verifier" class="verifier rise" data-ui aria-live="polite">
+      <p class="verdict">Valid ticket</p>
+      <p class="why">With script running, this page checks the ticket itself, step by step, the way a node does.</p>
+      <div class="product"><canvas width="64" height="64" aria-label="The 64 by 64 block of the noisy product that this ticket computed"></canvas><p class="score">The 64 × 64 block of A′B′ this ticket computed, drawn one pixel per entry.</p></div>
+      <ol class="steps"></ol>
+      <p class="vfoot">This device: <strong class="total">not run</strong>. A node on one laptop core: <strong>{{bench.verify_ms}} ms</strong> (median of 1,000).</p>
+    </div>
+  </div>
+  <h2 class="split-head" id="check-head"><span>GPU work,</span><span>checked here.</span></h2>
+</section>
+
+<section class="stages" aria-labelledby="stage-head" data-reveal>
+  <div class="clause-field">
+    <h2 class="clauses rise" id="stage-head">
+      <span data-clause class="is-on">First, a GPU multiplies real matrices</span>
+      <span data-clause>Then a few slices win as tickets</span>
+      <span data-clause>Next, tickets earn gravity that fades</span>
+      <span data-clause>Last, gravity votes blocks final</span>
+    </h2>
+    <div class="clause-note rise">
+      <p data-note class="is-on">Someone’s multiply, with seeded low-rank noise added so it can’t be precomputed. The GPU cuts the product into 64 × 64 slices over 256-wide chunks and hashes each one as it goes.</p>
+      <p data-note>A slice whose hash falls under the target is a ticket: its two input blocks, their Merkle paths, and nothing else. Anyone can redo that one slice.</p>
+      <p data-note>A ticket’s reward arrives as gravity, the only voting power there is. It vests into plain balance as time passes, so power has to keep being earned, and a double vote burns it.</p>
+      <p data-note>A committee weighted by gravity proposes, notarizes and finalizes each block in three message hops. A hidden jury then seals checkpoints.</p>
+    </div>
+  </div>
+  <div class="frag-field">
+    <div class="frags">
+      <div class="frag is-on" data-frag data-ui>
+        <p class="t">Multiply job</p>
+        <p class="sub">4096 × 4096 × 4096, 7-bit inputs, the demo job on this page</p>
+        <div class="jobfig"><canvas class="grid64" id="grid64" width="64" height="64" aria-label="The 64 by 64 output blocks of the job, with the winning blocks lit"></canvas><p>Each dot is one 64 × 64 output block; lit ones hold a winning slice.</p></div>
+        <dl>
+          <dt>Slices hashed</dt><dd>65,536</dd>
+          <dt>Winners at 1 in 4,096</dt><dd>{{ticket.winners}}</dd>
+          <dt>Plain multiply, Apple M3 GPU</dt><dd>{{gpu.gemm_ms}} ms</dd>
+          <dt>Extra time to mine tickets</dt><dd>+{{gpu.mine_pct}}%</dd>
+          <dt>Extra to also return A·B, noise removed</dt><dd>+{{gpu.useful_pct}}%</dd>
+        </dl>
+      </div>
+      <div class="frag" data-frag data-ui>
+        <p class="t">Ticket ({{ticket.i}}, {{ticket.j}}, {{ticket.l}})</p>
+        <p class="sub">The first winner of the demo job, checked live above</p>
+        <dl>
+          <dt>Size</dt><dd>{{ticket.bytes}} bytes</dd>
+          <dt>A block opened</dt><dd>64 × 256</dd>
+          <dt>B block opened</dt><dd>256 × 64</dd>
+          <dt>Merkle paths</dt><dd>2 × 10 hashes</dd>
+          <dt>Score</dt><dd>{{ticket.score}}</dd>
+          <dt>Target</dt><dd>{{ticket.target}}</dd>
+          <dt>Work to redo it</dt><dd>1,048,576 multiply-adds</dd>
+        </dl>
+      </div>
+      <div class="frag" data-frag data-ui>
+        <p class="t">Gravity of one validator</p>
+        <p class="sub">Unvested ticket rewards, vesting linearly over 14 days (1,500 blocks on the devnet)</p>
+        <div class="vest" aria-label="Fourteen days of vesting: five spent, nine still counting as gravity"><i class="spent"></i><i class="spent"></i><i class="spent"></i><i class="spent"></i><i class="spent"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <dl>
+          <dt>Counts as voting power</dt><dd>unvested part</dd>
+          <dt>Becomes</dt><dd>plain balance</dd>
+          <dt>Can be bought</dt><dd>no</dd>
+          <dt>Lost per equivocator, 15% attack run</dt><dd>{{attack.slash_burned}}</dd>
+        </dl>
+      </div>
+      <div class="frag" data-frag data-ui>
+        <p class="t">One block, seven-node devnet</p>
+        <p class="sub">Medians over {{dev7.fin_count}} finalizations seen across the seven nodes, five emulated regions</p>
+        <div class="timeline" aria-hidden="true"><div class="track"></div><i class="tick" style="left:0%"></i><i class="tick" style="left:{{dev7.not_pos}}%"></i><i class="tick" style="left:{{dev7.fin_pos}}%"></i><i class="tick dim" style="left:100%"></i></div>
+        <dl>
+          <dt>Proposed</dt><dd>0 ms</dd>
+          <dt>Notarized</dt><dd>{{dev7.not_p50}} ms</dd>
+          <dt>Final</dt><dd>{{dev7.fin_p50}} ms</dd>
+          <dt>Sealed by the hidden jury</dt><dd>{{dev7.dark_p50}} ms</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+  <div class="slider">
+    <div class="rail"><div class="track"></div><div class="fill"></div><input type="range" id="stage-range" min="0" max="3" step="1" value="0" aria-label="Stage"></div>
+    <ol class="stage-names"><li data-stage-name class="is-on">Multiply</li><li data-stage-name>Ticket</li><li data-stage-name>Gravity</li><li data-stage-name>Finality</li></ol>
+  </div>
+</section>
+
+<section class="fields" aria-label="What the design does">
+  <div class="feat f1" data-reveal>
+    <p class="why-p rise">Voting power, which Pulsar calls gravity, comes only from winning tickets, and it drains away as it vests into ordinary balance. Money can buy GPUs but not a backlog of past work, and a double vote burns what is left.<span class="kind">Slashed in every attack run that finalized blocks: 2 of 2 equivocators, no honest validator.</span></p>
+    <h2 class="phrase rise">Earned, never bought</h2>
+  </div>
+  <div class="feat f2 mirror" data-reveal>
+    <p class="why-p rise">Each checkpoint’s jurors are drawn in secret by a VRF and stay hidden until they vote. A vote reveals one point on a hidden line, so voting twice lets anyone solve for the juror and slash it.<span class="kind">Fake checkpoints sealed by attackers holding up to a third of gravity: {{attack.fake_certified}}.</span></p>
+    <h2 class="phrase rise">A jury nobody can find</h2>
+  </div>
+  <div class="feat f3" data-reveal>
+    <p class="why-p rise">Paid jobs go to servers chosen by a beacon nobody knows yet, in proportion to gravity, and a tenth of every fee is burned. Paying yourself mostly pays strangers.<span class="kind">Coalitions of 15–33% that faked demand lost {{attack.demand_loss_min}}–{{attack.demand_loss_max}}% of what they spent.</span></p>
+    <h2 class="phrase rise">Fake demand loses money</h2>
+  </div>
+  <div class="feat f4 mirror" data-reveal>
+    <p class="why-p rise">A light client follows one signed committee handoff per hour and spot-checks the GPU work by verifying a ticket, the same check you just ran.<span class="kind">{{handoff.b7}} bytes a handoff with seven validators: {{handoff.mb7}} MB a year at every hour, {{handoff.mb7d}} MB skipping daily.</span></p>
+    <h2 class="phrase rise">A phone can follow it</h2>
+  </div>
+</section>
+
+<section class="stats" aria-labelledby="stats-head" data-reveal>
+  <h2 id="stats-head" class="rise"><span>Measured,</span><span>not promised.</span></h2>
+  <div class="ledger">
+    <div class="row rise"><span class="w">{{dev7.fin_p50}}</span><span class="d"></span><p class="cap">ms median finality, seven nodes in five emulated regions <em>measured</em></p></div>
+    <div class="row rise"><span class="w">0</span><span class="d">.{{bench.verify_frac}}</span><p class="cap">ms to verify a ticket on one core <em>measured</em></p></div>
+    <div class="row rise"><span class="w">1</span><span class="d">.{{m0.cheapest_frac}}</span><p class="cap">× honest work, the cheapest attack we found on the final design <em>measured</em></p></div>
+    <div class="row rise"><span class="w">{{gpu.mine_whole}}</span><span class="d">.{{gpu.mine_frac}}</span><p class="cap">% extra GPU time to mine during a 4096² multiply <em>measured</em></p></div>
+    <div class="row rise"><span class="w">0</span><span class="d"></span><p class="cap">safety violations with up to a third of gravity attacking <em>simulated</em></p></div>
+  </div>
+</section>
+
+<section class="faq" aria-labelledby="faq-head" data-reveal>
+  <h2 id="faq-head" class="rise">What we have not proven</h2>
+  <div class="qs rise">
+    <details><summary>Is the GPU work really hard to fake?<span class="chev" aria-hidden="true"></span></summary>
+      <p class="a">Not proven. We attacked it with linear sketches, low-rank and sparse structure, precomputation and reseeding. Earlier layouts broke: a linear fold fell to 0.0007× the honest work, and narrow noise to 0.25×. The final layout held at {{m0.cheapest}}×, but there is no reduction to a hardness assumption.</p></details>
+    <details><summary>What is stubbed in the prototype?<span class="chev" aria-hidden="true"></span></summary>
+      <p class="a">The jury seal’s zero-knowledge proof is a trusted attester. The epoch beacon is a hash chain a leader could bias. The check that a job’s input came from a real forward pass is missing. There is no DKG, so handoffs carry full committee lists.</p></details>
+    <details><summary>Is there a token, a testnet or a mainnet?<span class="chev" aria-hidden="true"></span></summary>
+      <p class="a">No. Pulsar is a research prototype that runs on one laptop. There is nothing to buy, stake or join.</p></details>
+    <details><summary>Are the jurors anonymous on the network?<span class="chev" aria-hidden="true"></span></summary>
+      <p class="a">Not in the prototype. Votes are broadcast directly, so a network observer traces every one. Relays cut each vote’s exposure to about the adversary’s share of nodes, but over ten votes a juror is still exposed {{deanon.ten_min}}–{{deanon.ten_max}}% of the time. That needs a mixnet.</p></details>
+    <details><summary>Does 0.2 s finality survive a real network?<span class="chev" aria-hidden="true"></span></summary>
+      <p class="a">Untested. Every devnet ran on one machine with emulated delays of about half typical inter-region round trips. With 13 nodes the median was {{dev13.fin_p50}} ms but the 99th percentile reached {{dev13.fin_p99}} ms, mostly from 13 processes sharing 8 cores.</p></details>
+    <details><summary>Does the light client fit 3 MB a year?<span class="chev" aria-hidden="true"></span></summary>
+      <p class="a">Only with help. Handoffs carry the committee list, so following every hour costs {{handoff.mb7}} MB a year with 7 validators and {{handoff.mb150}} MB with 150. Skipping daily brings 50 validators to {{handoff.mb50d}} MB. A threshold key would fix it; we did not build one.</p></details>
+  </div>
+</section>
+
+<div class="close">
+  <section class="cta" aria-labelledby="cta-head" data-reveal>
+    <h2 id="cta-head" class="rise">Every claim is labelled.</h2>
+    <div class="base">
+      <p class="rise">The whitepaper marks each result measured, simulated, target or conjecture, and sets Pulsar against Pearl, Algorand, Crypsinous, YOSO, RLN and cuPOW.</p>
+      <a class="btn rise" href="{{url.whitepaper}}">Read the whitepaper</a>
+    </div>
+  </section>
+  <footer class="foot" data-reveal>
+    <div class="invite rise"><p>Rebuild every number yourself.</p><a class="btn" href="{{url.blueprint}}">Read the design notes</a></div>
+    <ul class="links rise">
+      <li><a href="{{url.whitepaper}}">Whitepaper</a></li>
+      <li><a href="{{url.blueprint}}">Design notes</a></li>
+      <li><a href="#check">Check a ticket</a></li>
+      <li><a href="#top">Back to the top</a></li>
+    </ul>
+    <div class="legal">
+      <p>Pictures: {{credits}}</p>
+      <p>Research prototype, commit {{meta.commit}}. No token, no network.</p>
+    </div>
+    <p class="giant" aria-hidden="true">Pulsar</p>
+  </footer>
+</div>
+
+<noscript><style>.verifier .steps, .verifier .product { display: none; }</style></noscript>
+<script type="application/json" id="pulsar-data">{{json:data}}</script>
+<script type="module">{{js:main}}</script>
