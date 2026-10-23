@@ -5,3 +5,8 @@
 /runs/tmp
 .DS_Store
 /runs
+/site/dist
+/site/.taste-skill/inspect
+/paper/whitepaper.html
+/site/assets/*
+!/site/assets/credits.json

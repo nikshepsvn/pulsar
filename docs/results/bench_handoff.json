@@ -9,7 +9,7 @@
       "mb_per_year_skip_daily": 0.22828125,
       "mb_per_year_skip_weekly": 0.0326125,
       "verified": true,
-      "verify_ms": 0.7454999999999999
+      "verify_ms": 1.5993750000000002
     },
     {
       "committee": 7,
@@ -18,7 +18,7 @@
       "mb_per_year_skip_daily": 0.35538825,
       "mb_per_year_skip_weekly": 0.05077114,
       "verified": true,
-      "verify_ms": 0.785708
+      "verify_ms": 0.86075
     },
     {
       "committee": 16,
@@ -27,7 +27,7 @@
       "mb_per_year_skip_daily": 0.7370745,
       "mb_per_year_skip_weekly": 0.10529924,
       "verified": true,
-      "verify_ms": 0.991084
+      "verify_ms": 1.121833
     },
     {
       "committee": 50,
@@ -36,7 +36,7 @@
       "mb_per_year_skip_daily": 2.17944675,
       "mb_per_year_skip_weekly": 0.31135806,
       "verified": true,
-      "verify_ms": 1.896916
+      "verify_ms": 2.164333
     },
     {
       "committee": 100,
@@ -45,7 +45,7 @@
       "mb_per_year_skip_daily": 4.30008825,
       "mb_per_year_skip_weekly": 0.61431514,
       "verified": true,
-      "verify_ms": 3.181416
+      "verify_ms": 3.283584
     },
     {
       "committee": 150,
@@ -54,7 +54,7 @@
       "mb_per_year_skip_daily": 6.42072975,
       "mb_per_year_skip_weekly": 0.91727222,
       "verified": true,
-      "verify_ms": 4.511958
+      "verify_ms": 4.713125000000001
     }
   ]
 }

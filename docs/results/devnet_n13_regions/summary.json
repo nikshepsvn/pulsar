@@ -1,73 +1,80 @@
 {
-  "checkpoints_dark_final": 390,
-  "checkpoints_total": 546,
+  "checkpoints_dark_final": 533,
+  "checkpoints_total": 715,
   "dark_finality_ms": {
-    "count": 390,
-    "max": 1130,
-    "p50": 697,
-    "p90": 884,
-    "p99": 1036
+    "count": 533,
+    "max": 888,
+    "p50": 519,
+    "p90": 692,
+    "p99": 841
   },
   "final_heights": [
-    638,
-    638,
-    638,
-    638,
-    638,
-    638,
-    639,
-    638,
-    638,
-    638,
-    638,
-    638,
-    638
+    828,
+    827,
+    827,
+    827,
+    827,
+    828,
+    827,
+    827,
+    827,
+    827,
+    828,
+    827,
+    827
   ],
   "finality_ms": {
-    "count": 8295,
-    "max": 1136,
-    "p50": 309,
-    "p90": 404,
-    "p99": 630
+    "count": 10754,
+    "max": 855,
+    "p50": 244,
+    "p90": 309,
+    "p99": 429
   },
   "height_disagreements": 0,
-  "jobs_routed": 86,
-  "jobs_settled": 86,
+  "jobs_routed": 84,
+  "jobs_settled": 84,
   "light_client": {
     "finality_cert_verified": true,
     "handoff_bytes_each": [
       908,
       908,
       908,
+      908,
       908
     ],
-    "handoff_wire_bytes_total": 3640,
-    "handoffs_followed": 4,
-    "handoffs_served": 4,
+    "handoff_wire_bytes_total": 4548,
+    "handoffs_followed": 5,
+    "handoffs_served": 5,
     "payment_inclusion_verified": true,
     "ticket_samples": [
       {
-        "check_us": 546,
+        "check_us": 602,
         "ok": true,
         "orbit": 0,
-        "wire_bytes": 33422
+        "wire_bytes": 33390
       },
       {
-        "check_us": 1806,
+        "check_us": 490,
         "ok": true,
         "orbit": 1,
-        "wire_bytes": 33422
+        "wire_bytes": 33390
       },
       {
-        "check_us": 509,
+        "check_us": 485,
         "ok": true,
         "orbit": 2,
         "wire_bytes": 33358
       },
       {
-        "check_us": 491,
+        "check_us": 495,
         "ok": true,
         "orbit": 3,
+        "wire_bytes": 33326
+      },
+      {
+        "check_us": 543,
+        "ok": true,
+        "orbit": 4,
         "wire_bytes": 33358
       }
     ],
@@ -75,20 +82,20 @@
   },
   "nodes_reporting": 13,
   "notarize_ms": {
-    "count": 8295,
-    "max": 1014,
-    "p50": 200,
-    "p90": 277,
-    "p99": 489
+    "count": 10754,
+    "max": 701,
+    "p50": 162,
+    "p90": 214,
+    "p99": 310
   },
   "nullified_views": 0,
-  "orbits_started": 4,
+  "orbits_started": 5,
   "slashes": 0,
   "tx_latency_ms": {
-    "count": 4202,
-    "max": 1525,
-    "p50": 509,
-    "p90": 669,
-    "p99": 1122
+    "count": 4183,
+    "max": 1466,
+    "p50": 403,
+    "p90": 546,
+    "p99": 750
   }
 }

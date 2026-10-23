@@ -1,0 +1,1 @@
+27 tests (13 slice-ticket core, 3 BLS and line crypto, 2 Metal miner, 3 jury, 4 adversarial scenarios, 1 end-to-end, 1 light client)

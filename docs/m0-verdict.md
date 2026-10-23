@@ -24,7 +24,7 @@ noise layout **PermPath**, fold = two-lane sum of `fmix32(entry ⊕ key)`, ticke
 
 | Target | Measured | Status |
 |---|---|---|
-| Verify a ticket in about 1 ms | p50 **187 µs**, p99 210 µs (n = 4096, 300 tickets, one core); p50 190 µs, p99 212 µs (n = 8192) | met |
+| Verify a ticket in about 1 ms | p50 **200 µs**, p99 535 µs (n = 4096, 300 tickets, one core); p50 225 µs, p99 233 µs (n = 8192); standalone benchmark p50 226 µs (Phase 2) | met |
 | About 32 KB per ticket | **33,550 B** (n = 4096), 33,678 B (n = 8192), 33,806 B (n = 16384) | met (Merkle paths grow with log n) |
 | GPU agrees with CPU | 0 score mismatches of 64 sampled tickets per run; full equality on every slice at n = 512 (unit test); exact `A·B` (0 mismatches of 256 entries per run) | met |
 
@@ -36,14 +36,19 @@ verification standalone in the Phase 2 benchmarks.
 
 | n | plain GEMM (baseline) | tickets only | tickets + noisy product | useful A·B end to end | slices/s |
 |---|---|---|---|---|---|
-| 4096 | 58.9 ms, 1.17 TMAC/s | +6.5% | +11.4% | +36.3% | 1.06 M |
-| 8192 | 464.6 ms, 1.18 TMAC/s | +8.5% | +11.0% | +21.9% | 1.07 M |
+| 4096 | 58.5 ms, 1.17 TMAC/s | +7.0% | +12.9% | +37.3% | 1.08 M |
+| 8192 | 512.0 ms, 1.07 TMAC/s | +8.4% | +10.8% | +19.4% | 0.96 M |
 | 16384 | 4142 ms, 1.06 TMAC/s | +8.8% | +10.2% | +12.4% | 0.93 M |
+
+n = 4096 and 8192 are from the final reproduction run (commit `976425d`); n = 16384 is from the
+M0 run and is not rerun by `scripts/reproduce.sh`. Earlier runs gave 58.9 ms / +6.5% and
+464.6 ms / +8.5%. One reproduction attempt measured 1,435 ms at n = 8192 while another process
+was using the GPU; we discarded it and reran (468.6 ms, +5.1%) before the final run.
 
 - **Baseline:** our own float32 GEMM kernel, same tiling, about two-thirds of the M3's FP32
   peak.
-- **Fold and hash overhead:** 6.5–8.8%, roughly constant, as expected since it scales with
-  1/r.
+- **Fold and hash overhead:** 5–9% across runs and sizes, roughly constant, as expected since it
+  scales with 1/r.
 - **Noise removal:** turning A'·B' back into A·B costs about 2s/n of the multiply. It drops
   from 14 ms of 59 ms at n = 4096 to 204 ms of 4.1 s at n = 16384.
 - **Per-attempt time:** about 1 µs per slice, which makes mining a near-memoryless lottery.
@@ -95,7 +100,7 @@ test Pearl's code and make no claim about it.
   primitive. The security argument only needs it to have no algebraic shortcut over the
   integers, which we haven't proven.
 - **Pure miners are cheaper than useful miners.** A miner that keeps no useful output skips noise
-  removal: +12% to +36% on this GPU, depending on n. This is the "usefulness gap" again, in
+  removal: +12% to +37% on this GPU, depending on n. This is the "usefulness gap" again, in
   numbers. Pulsar's design rule (consensus weight counts work, rewards may favor useful work)
   exists because of it.
 - **One machine, one GPU family.** NVIDIA int8 tensor cores would change absolute rates and maybe

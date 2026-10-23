@@ -1,6 +1,7 @@
 # Phase 2: MVP devnet and benchmarks
 
-Every number below comes from a run in this repo. Raw outputs are in `docs/results/`.
+Every number below comes from a run in this repo. Raw outputs are in `docs/results/`, all from
+one run of `scripts/reproduce.sh` on commit `976425d` (recorded in `docs/results/COMMIT`).
 Labels: **measured** (real processes on this machine), **simulated** (the real node state machine
 in virtual time, network only), **target** (design goal), **stub** (simplified, see the table).
 
@@ -67,9 +68,8 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 
 | Setup | p50 | p90 | p99 | Kind |
 |---|---|---|---|---|
-| Devnet, 4 nodes, 50 ms one-way | 174 ms | 180 ms | 186 ms | measured |
-| Devnet, 7 nodes, 5 regions + 10 ms jitter | **198 ms** | 225 ms | 235 ms | measured |
-| Devnet, 13 nodes, 5 regions + 10 ms jitter | **254 ms** | 390 ms | 630 ms | measured |
+| Devnet, 7 nodes, 5 regions + 10 ms jitter | **199 ms** | 225 ms | 235 ms | measured |
+| Devnet, 13 nodes, 5 regions + 10 ms jitter | **244 ms** | 309 ms | 429 ms | measured |
 | Sim, 7 nodes, 50 ms constant | 150 ms | 150 ms | 150 ms | simulated |
 | Sim, 7 nodes, uniform 40–150 ms | 294 ms | 326 ms | 348 ms | simulated |
 | Sim, 7 nodes, 5 regions | 185 ms | 212 ms | 221 ms | simulated |
@@ -81,23 +81,28 @@ are an input assumption, roughly half of typical public inter-region round-trip 
 `net::REGION_ONE_WAY_MS`.
 
 - **Median:** the 0.4 s target is met at every size tested.
-- **13-node tail:** its p99 of 630 ms is above target. The simulation with the same network and
-  no compute gives a p99 of 285 ms, so the gap is CPU contention: 13 node processes, BLS checks and
-  miners on one 8-core laptop.
-- **Other latencies:** transaction submit-to-final was p50 330 ms (7 nodes) and 434 ms (13 nodes).
-  Dark finality, the jury seal on a checkpoint, was p50 427 ms (7 nodes) and 548 ms (13 nodes).
+- **13-node tail and run-to-run spread:** this run's p99 was 429 ms, just above target. The
+  simulation with the same network and no compute gives a p99 of 285 ms, so the gap is CPU
+  contention: 13 node processes, BLS checks and miners on one 8-core laptop. The 13-node median
+  also moves with machine load: 254 ms (commit `f9e310b`), 309 ms (`e7c4233`), 351 ms (an
+  uncommitted rerun on `e7c4233` while other processes were busy) and 244 ms here. The 7-node
+  median has stayed between 198 and 205 ms.
+- **Other latencies:** transaction submit-to-final was p50 327 ms (7 nodes) and 403 ms (13 nodes).
+  Dark finality, the jury seal on a checkpoint, was p50 425 ms (7 nodes) and 519 ms (13 nodes).
 - **Health:** zero height disagreements across nodes in every devnet run. Routed jobs settled:
-  46 of 46 (7 nodes) and 69 of 69 (13 nodes).
+  46 of 46 (7 nodes) and 84 of 84 (13 nodes).
 
 ### Ticket verification cost (target about 1 ms, about 32 KB)
 
 | Params | Ticket bytes | p50 | p90 | p99 | Kind |
 |---|---|---|---|---|---|
-| devnet (n = 512) | 33,166 | 197 µs | 235 µs | 344 µs | measured, one core |
-| design (n = 4096) | 33,550 | 196 µs | 202 µs | 218 µs | measured, one core |
+| devnet (n = 512) | 33,166 | 224 µs | 230 µs | 440 µs | measured, one core |
+| design (n = 4096) | 33,550 | 226 µs | 236 µs | 243 µs | measured, one core |
 
-Light-client samples of historical tickets in the devnets, including the Merkle check, took
-205–274 µs (7 nodes) and 486–737 µs (13 nodes, under load) each, at 33.3–33.4 KB on the wire.
+Earlier runs measured the design-size median at 196 µs (machine idle) and 283 µs (right after the
+GPU benchmarks, on this fanless laptop); every run is well under the 1 ms target. Light-client
+samples of historical tickets in the devnets, including the Merkle check, took 211–226 µs
+(7 nodes) and 485–602 µs (13 nodes, under load) each, at 33.3–33.4 KB on the wire.
 
 ### Light client, about 3 MB a year (target)
 
@@ -121,7 +126,7 @@ per-year figures are size × count):
     3 MB a year up to ~50 validators;
   - with weekly skipping, up to 150 validators.
 - **Devnet light-client probes (measured):**
-  - followed 6 of 6 (7 nodes) and 4 of 4 (13 nodes) handoffs, at 559 B and 908 B each;
+  - followed 6 of 6 (7 nodes) and 5 of 5 (13 nodes) handoffs, at 559 B and 908 B each;
   - verified a finality certificate and a payment's Merkle inclusion;
   - checked one historical slice ticket from every closed orbit.
 
@@ -129,6 +134,8 @@ per-year figures are size × count):
 
 ```sh
 cargo test --workspace --release
+./scripts/reproduce.sh            # everything below, one job at a time, into docs/results
+# or piecemeal:
 cargo build --release -p pulsar-node --bins
 ./target/release/pulsar-devnet --n 7 --duration-s 150 --latency regions:10 --out-dir docs/results/devnet_n7_regions
 ./target/release/pulsar-bench verify  --out docs/results/bench_verify.json
