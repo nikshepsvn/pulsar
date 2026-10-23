@@ -41,8 +41,9 @@ pub enum Behavior {
     JurorDoubleVote,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
 pub struct BlockRecord {
+    pub hash: Hash,
     pub view: View,
     pub height: u64,
     pub proposer: ValidatorId,
@@ -52,7 +53,7 @@ pub struct BlockRecord {
     pub txs: usize,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
 pub struct CheckpointRecord {
     pub checkpoint: u64,
     pub block_view: View,
@@ -61,7 +62,7 @@ pub struct CheckpointRecord {
     pub dark_final_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
 pub struct Metrics {
     pub blocks: Vec<BlockRecord>,
     pub tx_latency_ms: Vec<u64>,
@@ -378,7 +379,7 @@ impl Node {
     fn on_propose(&mut self, block: Block, sig: [u8; 96], out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
         let v = block.header.view;
         let Some(leader) = self.leader(v) else {
-            self.deferred.push(Msg::Propose { block, sig });
+            self.defer_view(v, Msg::Propose { block, sig });
             return;
         };
         let hash = block.header.hash();
@@ -460,7 +461,7 @@ impl Node {
 
     fn on_vote(&mut self, vote: Vote, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
         let Some(c) = self.committee(vote.view).cloned() else {
-            self.deferred.push(Msg::Vote(vote));
+            self.defer_view(vote.view, Msg::Vote(vote));
             return;
         };
         let Some(idx) = c.index_of(vote.voter) else { return };
@@ -502,7 +503,7 @@ impl Node {
 
     fn on_cert(&mut self, cert: Cert, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
         let Some(c) = self.committee(cert.view).cloned() else {
-            self.deferred.push(Msg::Cert(cert));
+            self.defer_view(cert.view, Msg::Cert(cert));
             return;
         };
         if self.relayed.contains(&(cert.view, cert.kind, cert.block)) {
@@ -595,6 +596,7 @@ impl Node {
             }
             self.mempool.retain(|t| !self.final_txs.contains(&tx_hash(t)));
             self.metrics.blocks.push(BlockRecord {
+                hash: h,
                 view: block.header.view,
                 height: block.header.height,
                 proposer: block.header.proposer,
@@ -634,6 +636,23 @@ impl Node {
             self.handle(m, out);
         }
         self.jury_checkpoints(out);
+    }
+
+    // ---------------------------------------------------------------- deferral
+
+    /// Messages for orbits this node can't check yet wait here, but only a bounded number
+    /// and only for views within two orbits of the present, so peers can't fill memory.
+    fn defer_view(&mut self, view: View, m: Msg) {
+        if view <= self.view.saturating_add(self.params.orbit_views.saturating_mul(2)) {
+            self.defer(m);
+        }
+    }
+
+    fn defer(&mut self, m: Msg) {
+        const MAX_DEFERRED: usize = 20_000;
+        if self.deferred.len() < MAX_DEFERRED {
+            self.deferred.push(m);
+        }
     }
 
     // ---------------------------------------------------------------- mempool
@@ -766,9 +785,10 @@ impl Node {
 
     fn on_jury(&mut self, v: JuryVote, out: &mut Vec<Out>) {
         let Some(seal) = self.ledger.seals.get(&v.nullifier).cloned() else {
-            // The seal may still be on its way to finality; give up on long-past checkpoints.
-            if v.checkpoint + 20 >= self.next_checkpoint {
-                self.deferred.push(Msg::Jury(v));
+            // The seal may still be on its way to finality; keep only votes near the present.
+            let window = self.params.checkpoints_per_orbit().saturating_mul(2);
+            if v.checkpoint.saturating_add(20) >= self.next_checkpoint && v.checkpoint <= self.next_checkpoint.saturating_add(window) {
+                self.defer(Msg::Jury(v));
             }
             return;
         };

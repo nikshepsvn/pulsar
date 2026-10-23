@@ -23,6 +23,18 @@ fn light_client_follows_handoffs_and_checks_payments_and_work() {
     forged.next[0].weight += 1;
     assert!(bad.follow(&forged).is_err());
 
+    // Rollback and rogue keys are refused when skipping.
+    let mut skipper = LightClient::from_genesis(&sim.genesis);
+    for c in &certs {
+        skipper.follow(c).unwrap();
+    }
+    assert!(skipper.skip(&certs[0].next, &certs[0]).is_err(), "older handoff must not roll the client back");
+    let mut rogue_prev = certs[1].next.clone();
+    rogue_prev[0].pk = pulsar_crypto::bls::Keypair::from_seed(b"rogue").pk;
+    let mut fresh = LightClient::from_genesis(&sim.genesis);
+    fresh.follow(&certs[0]).unwrap();
+    assert!(fresh.skip(&rogue_prev, &certs[1]).is_err(), "unregistered key must be refused");
+
     // A payment in a finalized block of the client's current orbit.
     let (view, hash, _, _) = node.chain.iter().rev().find(|c| lc.history.contains_key(&sim.genesis.params.orbit_of(c.0)) && node.finalized_certs.contains_key(&c.0)).copied().expect("a finalized block in a verified orbit");
     let block = node.block(&hash).unwrap().clone();

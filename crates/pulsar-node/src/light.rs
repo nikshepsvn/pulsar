@@ -22,6 +22,9 @@ pub struct LightClient {
     /// Every committee this client has verified, by orbit (for checking older blocks).
     pub history: std::collections::BTreeMap<u64, Vec<Member>>,
     pub ticket_roots: Vec<(u64, Hash)>,
+    /// Keys allowed in any committee. Every key here has a proof of possession (genesis
+    /// keys in this MVP), which is what makes aggregate checks safe from rogue-key forgery.
+    pub registry: std::collections::HashSet<pulsar_crypto::bls::PkBytes>,
     pub bytes: u64,
 }
 
@@ -37,7 +40,12 @@ impl LightClient {
     pub fn from_genesis(g: &Genesis) -> Self {
         let committee = Ledger::genesis(g).committee(1).expect("genesis committee").members.clone();
         let history = std::collections::BTreeMap::from([(1, committee.clone())]);
-        Self { params: g.params.clone(), orbit: 1, committee, history, ticket_roots: Vec::new(), bytes: 0 }
+        let registry = g.validators.iter().map(|v| v.pk).collect();
+        Self { params: g.params.clone(), orbit: 1, committee, history, ticket_roots: Vec::new(), registry, bytes: 0 }
+    }
+
+    fn registered(&self, members: &[Member]) -> bool {
+        members.iter().all(|m| self.registry.contains(&m.pk))
     }
 
     /// Move from committee(orbit) to committee(orbit+1).
@@ -45,6 +53,9 @@ impl LightClient {
         self.bytes += encode(cert).len() as u64;
         if cert.orbit != self.orbit {
             return Err("handoff for a different orbit");
+        }
+        if !self.registered(&cert.next) {
+            return Err("next committee has an unregistered key");
         }
         let signed: u64 = self.committee.iter().enumerate().filter(|(i, _)| bitmap_get(&cert.signers, *i)).map(|(_, m)| m.weight).sum();
         if signed < weight(&self.committee) * 2 / 3 + 1 {
@@ -65,6 +76,13 @@ impl LightClient {
     /// Safe if less than 1/3 of the *trusted* committee's weight is malicious.
     pub fn skip(&mut self, claimed_prev: &[Member], cert: &HandoffCert) -> Result<(), &'static str> {
         self.bytes += encode(cert).len() as u64 + encode(&claimed_prev.to_vec()).len() as u64;
+        if cert.orbit < self.orbit {
+            return Err("handoff older than the trusted committee (no rollback)");
+        }
+        // Rogue-key defence: every key that goes into the aggregate must be registered.
+        if !self.registered(claimed_prev) || !self.registered(&cert.next) {
+            return Err("committee list has an unregistered key");
+        }
         let digest = handoff_digest(cert.orbit, &committee_root(&cert.next), &cert.ticket_root);
         let signers = signer_pks(claimed_prev, &cert.signers);
         if !bls::verify_aggregate(&signers, &digest, &cert.agg) {

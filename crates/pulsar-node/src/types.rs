@@ -98,17 +98,23 @@ pub struct Seal {
     pub nullifier: Hash,
     pub line: LineCommit,
     pub seats: u32,
-    /// STUB: a trusted attester's signature over (nullifier, line, seats, orbit, checkpoint)
-    /// stands in for a zero-knowledge proof that the seat was won by some gravity account.
-    /// The checkpoint is not public until the vote, so this only verifies at vote time.
+    /// H(checkpoint ‖ salt): hides which checkpoint the seat is for until the vote.
+    pub checkpoint_commit: Hash,
+    /// STUB: a trusted attester's signature over (orbit, nullifier, line, seats,
+    /// checkpoint_commit) stands in for a zero-knowledge proof that the seat was won by some
+    /// gravity account. It verifies when the seal is posted, so seals can't be squatted.
     #[serde(with = "BigArray")]
     pub attestation: SigBytes,
 }
 
-pub fn seal_message(orbit: u64, checkpoint: u64, nullifier: &Hash, line: &LineCommit, seats: u32) -> Vec<u8> {
+pub fn checkpoint_commit(checkpoint: u64, salt: &Hash) -> Hash {
+    hash_of("pulsar v0 seal checkpoint", &[&checkpoint.to_le_bytes(), salt])
+}
+
+pub fn seal_message(orbit: u64, checkpoint_commit: &Hash, nullifier: &Hash, line: &LineCommit, seats: u32) -> Vec<u8> {
     let mut m = b"pulsar v0 seal attestation".to_vec();
     m.extend_from_slice(&orbit.to_le_bytes());
-    m.extend_from_slice(&checkpoint.to_le_bytes());
+    m.extend_from_slice(checkpoint_commit);
     m.extend_from_slice(nullifier);
     m.extend_from_slice(&line.c_id);
     m.extend_from_slice(&line.c_a);
@@ -120,6 +126,8 @@ pub fn seal_message(orbit: u64, checkpoint: u64, nullifier: &Hash, line: &LineCo
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JuryVote {
     pub checkpoint: u64,
+    /// Opens the seal's checkpoint commitment.
+    pub checkpoint_salt: Hash,
     pub block: Hash,
     pub nullifier: Hash,
     pub opening: Opening,

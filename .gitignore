@@ -4,3 +4,4 @@
 *.pyc
 /runs/tmp
 .DS_Store
+/runs

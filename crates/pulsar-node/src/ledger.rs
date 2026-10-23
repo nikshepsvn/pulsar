@@ -426,6 +426,10 @@ impl Ledger {
         if seal.seats == 0 || self.seals.contains_key(&seal.nullifier) {
             return Err("empty or duplicate seal".into());
         }
+        // Checked before storing so nobody can squat a nullifier with a junk seal.
+        if !crate::jury::seal_attested(seal) {
+            return Err("seal not attested".into());
+        }
         self.seals.insert(seal.nullifier, seal.clone());
         Ok(vec![])
     }

@@ -1,0 +1,356 @@
+//! Real multi-process devnet transport: TCP full mesh on localhost with emulated WAN delay.
+//!
+//! Each directed link has its own sender task that holds every frame until
+//! `max(previous due time, now + one-way delay)`, so links stay FIFO under jitter. Clocks are
+//! wall-clock milliseconds, shared by all processes on this machine.
+
+use crate::node::{Node, Out, TimerKind};
+use crate::params::{user_key, Genesis};
+use crate::types::*;
+use pulsar_core::matrix::sample_matrix;
+use pulsar_core::mine_cpu::slice_score;
+use pulsar_core::ticket::MinerJob;
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+/// Assumed one-way delays (ms) between five regions: roughly half of typical public
+/// inter-region round-trip times. An input assumption, not a measurement.
+pub const REGIONS: [&str; 5] = ["us-east", "us-west", "eu-west", "ap-northeast", "sa-east"];
+pub const REGION_ONE_WAY_MS: [[u64; 5]; 5] = [
+    [2, 33, 38, 75, 60],
+    [33, 2, 70, 52, 90],
+    [38, 70, 2, 115, 95],
+    [75, 52, 115, 2, 140],
+    [60, 90, 95, 140, 2],
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum LatencySpec {
+    Constant(u64),
+    Uniform(u64, u64),
+    /// Node i sits in region i % 5; plus uniform jitter up to the given ms.
+    Regions(u64),
+}
+
+impl LatencySpec {
+    pub fn parse(s: &str) -> Option<Self> {
+        let parts: Vec<&str> = s.split(':').collect();
+        match parts.as_slice() {
+            ["const", d] => d.parse().ok().map(LatencySpec::Constant),
+            ["uniform", a, b] => Some(LatencySpec::Uniform(a.parse().ok()?, b.parse().ok()?)),
+            ["regions", j] => j.parse().ok().map(LatencySpec::Regions),
+            _ => None,
+        }
+    }
+
+    fn sample(&self, from: usize, to: usize, rng: &mut ChaCha8Rng) -> u64 {
+        match self {
+            LatencySpec::Constant(d) => *d,
+            LatencySpec::Uniform(a, b) => rng.gen_range(*a..=*b),
+            LatencySpec::Regions(j) => REGION_ONE_WAY_MS[from % 5][to % 5] + rng.gen_range(0..=*j),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NodeOpts {
+    pub id: u16,
+    pub n: u16,
+    pub base_port: u16,
+    pub latency: LatencySpec,
+    pub duration_ms: u64,
+    pub start_at_ms: u64,
+    pub mining_jobs_per_s: f64,
+    pub transfers_per_s: f64,
+    pub job_posts_per_s: f64,
+}
+
+/// What the light-client endpoint serves; refreshed by the event loop.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct LightSnapshot {
+    pub handoffs: Vec<HandoffCert>,
+    /// Recent finalized blocks with their finalization certificates.
+    pub finals: Vec<(Block, Cert)>,
+    /// Tickets per closed orbit (orbit, ticket bytes in order) for sampling.
+    pub tickets: Vec<(u64, Vec<Vec<u8>>)>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum LightReq {
+    Handoffs,
+    Finals,
+    Tickets(u64),
+}
+
+enum Input {
+    Net(Msg),
+    Timer(TimerKind),
+    LocalTx(Tx),
+}
+
+async fn read_frame(s: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+    let len = s.read_u32().await? as usize;
+    let mut buf = vec![0u8; len];
+    s.read_exact(&mut buf).await?;
+    Ok(buf)
+}
+
+async fn write_frame(s: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+    s.write_u32(bytes.len() as u32).await?;
+    s.write_all(bytes).await
+}
+
+async fn connect_retry(port: u16) -> TcpStream {
+    loop {
+        if let Ok(s) = TcpStream::connect(("127.0.0.1", port)).await {
+            s.set_nodelay(true).ok();
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Per-link sender: delays each frame by the link's one-way latency, keeping FIFO order.
+fn spawn_link(to_port: u16, from: usize, to: usize, latency: LatencySpec, seed: u64) -> mpsc::UnboundedSender<Vec<u8>> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    tokio::spawn(async move {
+        let mut stream = connect_retry(to_port).await;
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut last_due = 0u64;
+        let (dtx, mut drx) = mpsc::unbounded_channel::<(u64, Vec<u8>)>();
+        tokio::spawn(async move {
+            while let Some(frame) = rx.recv().await {
+                let due = (now_ms() + latency.sample(from, to, &mut rng)).max(last_due);
+                last_due = due;
+                if dtx.send((due, frame)).is_err() {
+                    break;
+                }
+            }
+        });
+        while let Some((due, frame)) = drx.recv().await {
+            let wait = due.saturating_sub(now_ms());
+            if wait > 0 {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+            }
+            if write_frame(&mut stream, &frame).await.is_err() {
+                break;
+            }
+        }
+    });
+    tx
+}
+
+fn spawn_listener(port: u16, inbox: mpsc::UnboundedSender<Input>) {
+    tokio::spawn(async move {
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.expect("bind node port");
+        while let Ok((mut s, _)) = listener.accept().await {
+            s.set_nodelay(true).ok();
+            let inbox = inbox.clone();
+            tokio::spawn(async move {
+                while let Ok(frame) = read_frame(&mut s).await {
+                    if let Some(msg) = decode::<Msg>(&frame) {
+                        if inbox.send(Input::Net(msg)).is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+fn spawn_light_server(port: u16, snap: Arc<Mutex<LightSnapshot>>) {
+    tokio::spawn(async move {
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.expect("bind light port");
+        while let Ok((mut s, _)) = listener.accept().await {
+            let snap = snap.clone();
+            tokio::spawn(async move {
+                while let Ok(frame) = read_frame(&mut s).await {
+                    let reply = {
+                        let data = snap.lock().unwrap();
+                        match decode::<LightReq>(&frame) {
+                            Some(LightReq::Handoffs) => encode(&data.handoffs),
+                            Some(LightReq::Finals) => encode(&data.finals),
+                            Some(LightReq::Tickets(o)) => encode(&data.tickets.iter().find(|(x, _)| *x == o).map(|(_, t)| t.clone()).unwrap_or_default()),
+                            None => break,
+                        }
+                    };
+                    if write_frame(&mut s, &reply).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Real mining on a background OS thread: random inputs, every slice scored on the CPU.
+fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64) {
+    if jobs_per_s <= 0.0 {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut round = 0u64;
+        while now_ms() < stop_at {
+            let t0 = now_ms();
+            if let Some((_, beacon, target, miner)) = *ctx.lock().unwrap() {
+                round += 1;
+                let tag = (id as u64) << 40 | round;
+                let job = MinerJob::new(params, beacon, miner, sample_matrix(params.n, tag * 2), sample_matrix(params.n, tag * 2 + 1));
+                let (ap, bp) = job.noisy_inputs();
+                for i in 0..params.row_blocks() {
+                    for j in 0..params.row_blocks() {
+                        for l in 0..params.chunks() {
+                            if slice_score(&ap, &bp, &job.seed, &params, i, j, l) < target {
+                                let bytes = job.ticket(i as u32, j as u32, l as u32).to_bytes();
+                                let _ = inbox.send(Input::LocalTx(Tx::Ticket { miner: id, bytes }));
+                            }
+                        }
+                    }
+                }
+            }
+            let spent = now_ms() - t0;
+            let period = (1000.0 / jobs_per_s) as u64;
+            std::thread::sleep(Duration::from_millis(period.saturating_sub(spent).max(5)));
+        }
+    });
+}
+
+fn refresh_snapshot(node: &Node, snap: &Arc<Mutex<LightSnapshot>>) {
+    let mut s = snap.lock().unwrap();
+    s.handoffs = node.handoff_certs.values().cloned().collect();
+    s.finals = node
+        .chain
+        .iter()
+        .rev()
+        .filter_map(|(v, h, _, _)| Some((node.block(h)?.clone(), node.finalized_certs.get(v)?.clone())))
+        .take(3)
+        .collect();
+    s.tickets = node
+        .ledger
+        .tickets_in_orbit
+        .iter()
+        .filter(|(o, _)| node.ledger.ticket_roots.contains_key(o))
+        .map(|(o, ids)| (*o, ids.iter().filter_map(|i| node.ledger.ticket_bytes.get(i).cloned()).collect()))
+        .collect();
+}
+
+/// Run one devnet node until `duration_ms` after `start_at_ms`; returns its metrics.
+pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics {
+    let id = opts.id as usize;
+    let (inbox_tx, mut inbox) = mpsc::unbounded_channel::<Input>();
+    spawn_listener(opts.base_port + opts.id, inbox_tx.clone());
+    let snap = Arc::new(Mutex::new(LightSnapshot::default()));
+    spawn_light_server(opts.base_port + 1000 + opts.id, snap.clone());
+    let links: Vec<Option<mpsc::UnboundedSender<Vec<u8>>>> = (0..opts.n as usize)
+        .map(|j| (j != id).then(|| spawn_link(opts.base_port + j as u16, id, j, opts.latency.clone(), (id * 1000 + j) as u64)))
+        .collect();
+
+    let wait = opts.start_at_ms.saturating_sub(now_ms());
+    tokio::time::sleep(Duration::from_millis(wait)).await;
+    let stop_at = opts.start_at_ms + opts.duration_ms;
+    let mut node = Node::new(opts.id, &genesis, crate::node::Behavior::Honest);
+    let mining_ctx = Arc::new(Mutex::new(None));
+    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at);
+
+    let send_outs = |outs: Vec<Out>, inbox_tx: &mpsc::UnboundedSender<Input>| {
+        for o in outs {
+            match o {
+                Out::Broadcast(m) => {
+                    let bytes = encode(&m);
+                    links.iter().flatten().for_each(|l| {
+                        let _ = l.send(bytes.clone());
+                    });
+                }
+                Out::SendTo(to, m) => {
+                    if let Some(Some(l)) = links.get(to as usize) {
+                        let _ = l.send(encode(&m));
+                    }
+                }
+                Out::Timer { at_ms, kind } => {
+                    let tx = inbox_tx.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(at_ms.saturating_sub(now_ms()))).await;
+                        let _ = tx.send(Input::Timer(kind));
+                    });
+                }
+            }
+        }
+    };
+
+    let outs = node.start(now_ms());
+    send_outs(outs, &inbox_tx);
+
+    // Client load: this node's own user account sends transfers and posts jobs.
+    let users_per_node = 1;
+    let account = opts.n as u32 + opts.id as u32 * users_per_node;
+    let mut rng = ChaCha8Rng::seed_from_u64(42 + opts.id as u64);
+    let mut nonce = 0u64;
+    let mut next_tx = now_ms() + 500;
+    let mut next_refresh = now_ms();
+
+    while now_ms() < stop_at {
+        let tick = tokio::time::sleep(Duration::from_millis(20));
+        tokio::select! {
+            Some(input) = inbox.recv() => {
+                let now = now_ms();
+                let outs = match input {
+                    Input::Net(m) => node.on_message(now, m),
+                    Input::Timer(k) => node.on_timer(now, k),
+                    Input::LocalTx(tx) => node.submit_tx(now, tx),
+                };
+                send_outs(outs, &inbox_tx);
+            }
+            _ = tick => {}
+        }
+        let now = now_ms();
+        if now >= next_tx && (opts.transfers_per_s > 0.0 || opts.job_posts_per_s > 0.0) {
+            let total = opts.transfers_per_s + opts.job_posts_per_s;
+            let tx = if rng.gen_bool(opts.job_posts_per_s / total) {
+                job_post(&genesis, account, nonce)
+            } else {
+                let to = rng.gen_range(0..opts.n as u32);
+                Tx::Transfer { from: account, to, amount: 1, nonce, sig: user_key(account).sign(&transfer_message(account, to, 1, nonce)) }
+            };
+            nonce += 1;
+            let outs = node.submit_tx(now, tx);
+            send_outs(outs, &inbox_tx);
+            next_tx = now + ((-rng.gen_range(1e-9f64..1.0).ln() / total) * 1000.0) as u64;
+        }
+        if now >= next_refresh {
+            *mining_ctx.lock().unwrap() = node.mining_context();
+            refresh_snapshot(&node, &snap);
+            next_refresh = now + 250;
+        }
+    }
+    refresh_snapshot(&node, &snap);
+    node.metrics.clone()
+}
+
+fn job_post(genesis: &Genesis, account: u32, nonce: u64) -> Tx {
+    let p = genesis.params.slice;
+    let input_seed = 9_100_000 + account as u64 * 10_000 + nonce;
+    let input_root = pulsar_core::matrix::commit_b(&sample_matrix(p.n, input_seed), &p).root();
+    let fee = 1_000;
+    let sig = user_key(account).sign(&job_post_message(account, nonce, 0, fee, &input_root, input_seed));
+    Tx::JobPost { poster: account, nonce, model: 0, fee, input_root, input_seed, sig }
+}
+
+/// Light-client request helper (used by the `pulsar-light` binary).
+pub async fn light_request<T: for<'de> Deserialize<'de>>(port: u16, req: &LightReq) -> Option<(T, usize)> {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+    write_frame(&mut s, &encode(req)).await.ok()?;
+    let frame = read_frame(&mut s).await.ok()?;
+    let n = frame.len();
+    decode(&frame).map(|v| (v, n))
+}

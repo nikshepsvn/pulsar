@@ -12,6 +12,7 @@ use pulsar_crypto::line::{id_commitment, message_x, verify_opening, LineSecret};
 pub struct SeatSecret {
     pub orbit: u64,
     pub checkpoint: u64,
+    pub salt: Hash,
     pub nullifier: Hash,
     pub line: LineSecret,
     pub seats: u32,
@@ -62,14 +63,21 @@ pub struct SeatWitness<'a> {
 /// STUB for a zk-SNARK. Checks the witness exactly as the circuit would (VRF proof under the
 /// account key, seat count from the VRF output and committee weight, identity commitment,
 /// nullifier and line commitment derived from the same secret) and signs if all hold.
-pub fn attest(w: &SeatWitness, params: &ChainParams, orbit: u64, checkpoint: u64, seal_line: &pulsar_crypto::line::LineCommit, seal_nullifier: &Hash, seats: u32) -> Option<SigBytes> {
+#[allow(clippy::too_many_arguments)]
+pub fn attest(w: &SeatWitness, params: &ChainParams, orbit: u64, checkpoint: u64, salt: &Hash, seal_line: &pulsar_crypto::line::LineCommit, seal_nullifier: &Hash, seats: u32) -> Option<SigBytes> {
     let out = bls::verify_vrf(w.validator_pk, &lottery_message(&w.beacon, orbit, checkpoint), &w.vrf_proof)?;
     let ok = seats > 0
+        && params.orbit_of(checkpoint * params.checkpoint_views) == orbit
         && seats == seats_from_vrf(&out, w.weight, w.total, params.jury_lambda)
         && id_commitment(w.juror_secret) == *w.juror_commit
         && nullifier(w.juror_secret.as_bytes(), orbit, checkpoint) == *seal_nullifier
         && LineSecret::new(*w.juror_secret, &seat_key(orbit, checkpoint), &blind_seed(w.juror_secret, orbit, checkpoint)).commit() == *seal_line;
-    ok.then(|| attester().sign(&seal_message(orbit, checkpoint, seal_nullifier, seal_line, seats)))
+    ok.then(|| attester().sign(&seal_message(orbit, &checkpoint_commit(checkpoint, salt), seal_nullifier, seal_line, seats)))
+}
+
+/// Check a posted seal's attestation (no checkpoint needed: it is committed, not revealed).
+pub fn seal_attested(seal: &Seal) -> bool {
+    bls::verify(&attester().pk, &seal_message(seal.orbit, &seal.checkpoint_commit, &seal.nullifier, &seal.line, seal.seats), &seal.attestation)
 }
 
 fn blind_seed(secret: &pulsar_crypto::Scalar, orbit: u64, checkpoint: u64) -> Vec<u8> {
@@ -87,26 +95,24 @@ pub fn draw_seat(ident: &Identity, params: &ChainParams, beacon: &Hash, orbit: u
     let line = LineSecret::new(secret, &seat_key(orbit, checkpoint), &blind_seed(&secret, orbit, checkpoint));
     let commit = line.commit();
     let null = nullifier(secret.as_bytes(), orbit, checkpoint);
+    let salt = hash_of("pulsar v0 seal salt", &[&blind_seed(&secret, orbit, checkpoint)]);
     let witness = SeatWitness { validator_pk: &ident.key.pk, juror_commit: &ident.juror_commit, juror_secret: &secret, vrf_proof: proof, beacon: *beacon, weight, total };
-    let attestation = attest(&witness, params, orbit, checkpoint, &commit, &null, seats)?;
+    let attestation = attest(&witness, params, orbit, checkpoint, &salt, &commit, &null, seats)?;
     Some((
-        Seal { orbit, nullifier: null, line: commit, seats, attestation },
-        SeatSecret { orbit, checkpoint, nullifier: null, line, seats },
+        Seal { orbit, nullifier: null, line: commit, seats, checkpoint_commit: checkpoint_commit(checkpoint, &salt), attestation },
+        SeatSecret { orbit, checkpoint, salt, nullifier: null, line, seats },
     ))
 }
 
 pub fn vote(seat: &SeatSecret, block: &Hash) -> JuryVote {
     let x = message_x(&jury_message(seat.checkpoint, block));
-    JuryVote { checkpoint: seat.checkpoint, block: *block, nullifier: seat.nullifier, opening: seat.line.open(&x) }
+    JuryVote { checkpoint: seat.checkpoint, checkpoint_salt: seat.salt, block: *block, nullifier: seat.nullifier, opening: seat.line.open(&x) }
 }
 
 /// Seats this vote carries, if its seal attestation and line opening both check out.
 pub fn verify_vote(v: &JuryVote, seal: &Seal, params: &ChainParams) -> Option<u32> {
-    if params.orbit_of(v.checkpoint * params.checkpoint_views) != seal.orbit {
-        return None;
-    }
-    let msg = seal_message(seal.orbit, v.checkpoint, &seal.nullifier, &seal.line, seal.seats);
-    if !bls::verify(&attester().pk, &msg, &seal.attestation) {
+    let in_orbit = v.checkpoint.checked_mul(params.checkpoint_views).map(|cv| params.orbit_of(cv) == seal.orbit).unwrap_or(false);
+    if !in_orbit || checkpoint_commit(v.checkpoint, &v.checkpoint_salt) != seal.checkpoint_commit || !seal_attested(seal) {
         return None;
     }
     let x = message_x(&jury_message(v.checkpoint, &v.block));
@@ -134,9 +140,13 @@ mod tests {
             .expect("with λ = 50 and all the weight, a seat is certain");
         let v = vote(&secret, &[1u8; 32]);
         assert_eq!(verify_vote(&v, &seal, &params), Some(seal.seats));
+        assert!(seal_attested(&seal));
         let mut moved = v.clone();
         moved.checkpoint += 1;
         assert_eq!(verify_vote(&moved, &seal, &params), None);
+        let mut squat = seal.clone();
+        squat.line.c_a = [3u8; 32];
+        assert!(!seal_attested(&squat), "a copied nullifier with a different line is not attested");
         let mut swapped = v.clone();
         swapped.block = [2u8; 32];
         assert_eq!(verify_vote(&swapped, &seal, &params), None, "opening is bound to the block");
@@ -153,7 +163,7 @@ mod tests {
         let line = LineSecret::new(secret, &seat_key(1, 10), &blind_seed(&secret, 1, 10)).commit();
         let null = nullifier(secret.as_bytes(), 1, 10);
         let w = SeatWitness { validator_pk: &ident.key.pk, juror_commit: &ident.juror_commit, juror_secret: &secret, vrf_proof: proof, beacon: [9u8; 32], weight: 1, total: 1_000_000 };
-        assert!(attest(&w, &params, 1, 10, &line, &null, 3).is_none());
+        assert!(attest(&w, &params, 1, 10, &[0u8; 32], &line, &null, 3).is_none());
     }
 
     #[test]
