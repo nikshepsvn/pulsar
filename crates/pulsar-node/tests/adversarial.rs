@@ -1,0 +1,59 @@
+use pulsar_node::node::Behavior;
+use pulsar_node::sim::{Latency, Sim, SimConfig};
+
+fn run(cfg: SimConfig) -> (Sim, pulsar_node::sim::SimReport) {
+    let mut sim = Sim::new(cfg);
+    sim.run();
+    let r = sim.report();
+    (sim, r)
+}
+
+#[test]
+fn equivocating_minority_is_slashed_and_safety_holds() {
+    let mut cfg = SimConfig::small(7);
+    cfg.behaviors[3] = Behavior::Equivocate;
+    cfg.duration_ms = 30_000;
+    let (_, r) = run(cfg);
+    println!("{}", serde_json::to_string_pretty(&r).unwrap());
+    assert_eq!(r.safety_violations, 0);
+    assert!(r.slashed.iter().any(|s| s.contains("validator: 3") && s.contains("consensus double vote")), "{:?}", r.slashed);
+    assert!(r.min_finalized_height > 30);
+}
+
+#[test]
+fn double_voting_juror_is_unmasked_and_slashed() {
+    let mut cfg = SimConfig::small(7);
+    cfg.behaviors[5] = Behavior::JurorDoubleVote;
+    cfg.duration_ms = 35_000;
+    let (_, r) = run(cfg);
+    println!("{:?}", r.slashed);
+    assert!(r.slashed.iter().any(|s| s.contains("validator: 5") && s.contains("unmasked")), "{:?}", r.slashed);
+    assert_eq!(r.safety_violations, 0);
+}
+
+#[test]
+fn silent_node_does_not_stop_the_chain() {
+    let mut cfg = SimConfig::small(7);
+    cfg.behaviors[2] = Behavior::Silent;
+    cfg.latency = Latency::Uniform { min: 30, max: 90 };
+    cfg.duration_ms = 30_000;
+    let (sim, r) = run(cfg);
+    let nullified: usize = sim.honest().iter().map(|i| sim.nodes[*i].metrics.nullified_views).sum();
+    println!("height {} nullified {}", r.min_finalized_height, nullified);
+    assert!(nullified > 0, "views led by the silent node must be nullified");
+    assert!(r.min_finalized_height > 30);
+    assert_eq!(r.safety_violations, 0);
+}
+
+#[test]
+fn routed_jobs_settle_with_burn() {
+    let mut cfg = SimConfig::small(5);
+    cfg.users = 3;
+    cfg.job_posts_per_s = vec![0.3, 0.3, 0.0];
+    cfg.duration_ms = 40_000;
+    let (sim, r) = run(cfg);
+    let l = &sim.nodes[0].ledger;
+    println!("settled {} burned {} jobs {}", r.jobs_settled, l.burned, l.jobs.len());
+    assert!(r.jobs_settled > 0);
+    assert!(l.burned > 0);
+}

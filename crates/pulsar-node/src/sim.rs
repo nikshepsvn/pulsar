@@ -1,0 +1,433 @@
+//! Discrete-event simulator: N real `Node` state machines, a virtual clock, and a network
+//! that delivers every message after a modelled latency. Signatures, tickets and jury
+//! openings are all real; only time is virtual (compute time is not modelled here, the
+//! multi-process devnet measures it).
+
+use crate::node::{Behavior, Node, Out, TimerKind};
+use crate::params::{devnet_genesis, user_key, ChainParams, Genesis};
+use crate::types::*;
+use pulsar_core::matrix::sample_matrix;
+use pulsar_core::mine_cpu::slice_score;
+use pulsar_core::ticket::MinerJob;
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use serde::Serialize;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
+
+#[derive(Clone, Debug)]
+pub enum Latency {
+    /// Same one-way delay on every link.
+    Constant(u64),
+    /// Uniform one-way delay per message in [min, max].
+    Uniform { min: u64, max: u64 },
+    /// Nodes placed in regions; one-way delay from a region matrix plus uniform jitter.
+    Regions { region_of: Vec<usize>, one_way_ms: Vec<Vec<u64>>, jitter_ms: u64 },
+}
+
+impl Latency {
+    fn sample(&self, from: usize, to: usize, rng: &mut ChaCha8Rng) -> u64 {
+        match self {
+            Latency::Constant(d) => *d,
+            Latency::Uniform { min, max } => rng.gen_range(*min..=*max),
+            Latency::Regions { region_of, one_way_ms, jitter_ms } => {
+                one_way_ms[region_of[from]][region_of[to]] + rng.gen_range(0..=*jitter_ms)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SimConfig {
+    pub params: ChainParams,
+    pub behaviors: Vec<Behavior>,
+    pub gravity: Vec<u64>,
+    pub latency: Latency,
+    pub duration_ms: u64,
+    pub seed: u64,
+    /// Mining jobs per second per node (each job scores every slice of one multiply).
+    pub mining_jobs_per_s: Vec<f64>,
+    pub transfers_per_s: f64,
+    /// Jobs per second posted by each funded user account (index = user number).
+    pub job_posts_per_s: Vec<f64>,
+    pub users: u32,
+}
+
+impl SimConfig {
+    /// Small, fast defaults: tiny slices so real mining stays cheap in virtual time.
+    pub fn small(n: u16) -> Self {
+        let mut params = ChainParams::devnet();
+        params.slice = pulsar_core::SliceParams { n: 128, t: 64, r: 64, s: 65, noise: pulsar_core::NoiseKind::PermPath };
+        params.initial_target = u64::MAX / 24;
+        params.tickets_per_orbit = 24;
+        Self {
+            params,
+            behaviors: vec![Behavior::Honest; n as usize],
+            gravity: vec![10_000; n as usize],
+            latency: Latency::Constant(50),
+            duration_ms: 60_000,
+            seed: 1,
+            mining_jobs_per_s: vec![2.0; n as usize],
+            transfers_per_s: 5.0,
+            job_posts_per_s: vec![],
+            users: 4,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Event {
+    Deliver { to: usize, from: usize, seq: u64 },
+    Timer { node: usize, view: View, propose: bool },
+    Mine { node: usize },
+    Transfer,
+    JobPost { user: usize },
+}
+
+pub struct Sim {
+    pub cfg: SimConfig,
+    pub genesis: Genesis,
+    pub nodes: Vec<Node>,
+    pub now: u64,
+    queue: BinaryHeap<Reverse<(u64, u64, Event)>>,
+    payloads: HashMap<u64, Msg>,
+    seq: u64,
+    rng: ChaCha8Rng,
+    user_nonce: Vec<u64>,
+    mine_round: Vec<u64>,
+    /// Every message delivery: (time, from, to, kind) — the attacker's view in timing sims.
+    pub trace: Vec<(u64, usize, usize, &'static str, u64)>,
+    pub record_trace: bool,
+    pub messages: u64,
+    pub bytes: u64,
+}
+
+fn kind_of(m: &Msg) -> &'static str {
+    match m {
+        Msg::Propose { .. } => "propose",
+        Msg::Vote(_) => "vote",
+        Msg::Cert(_) => "cert",
+        Msg::Tx(_) => "tx",
+        Msg::Jury(_) => "jury",
+        Msg::Handoff(_) => "handoff",
+        Msg::BlockRequest { .. } => "block_request",
+    }
+}
+
+impl Sim {
+    pub fn new(cfg: SimConfig) -> Self {
+        let n = cfg.behaviors.len() as u16;
+        let gravity = cfg.gravity.clone();
+        let genesis = devnet_genesis(cfg.params.clone(), n, cfg.users, |i| gravity[i as usize]);
+        let nodes = (0..n).map(|i| Node::new(i, &genesis, cfg.behaviors[i as usize])).collect();
+        let rng = ChaCha8Rng::seed_from_u64(cfg.seed);
+        let users = cfg.users as usize;
+        let mut sim = Sim {
+            genesis,
+            nodes,
+            now: 0,
+            queue: BinaryHeap::new(),
+            payloads: HashMap::new(),
+            seq: 0,
+            rng,
+            user_nonce: vec![0; n as usize + users],
+            mine_round: vec![0; n as usize],
+            trace: Vec::new(),
+            record_trace: false,
+            messages: 0,
+            bytes: 0,
+            cfg,
+        };
+        for i in 0..n as usize {
+            let outs = sim.nodes[i].start(0);
+            sim.dispatch(i, outs);
+            if sim.cfg.mining_jobs_per_s[i] > 0.0 {
+                let at = sim.exp_delay(sim.cfg.mining_jobs_per_s[i]);
+                sim.push(at, Event::Mine { node: i });
+            }
+        }
+        if sim.cfg.transfers_per_s > 0.0 {
+            let at = sim.exp_delay(sim.cfg.transfers_per_s);
+            sim.push(at, Event::Transfer);
+        }
+        for (u, rate) in sim.cfg.job_posts_per_s.clone().into_iter().enumerate() {
+            if rate > 0.0 {
+                let at = sim.exp_delay(rate);
+                sim.push(at, Event::JobPost { user: u });
+            }
+        }
+        sim
+    }
+
+    fn exp_delay(&mut self, rate_per_s: f64) -> u64 {
+        let u: f64 = self.rng.gen_range(1e-9..1.0);
+        self.now + ((-u.ln() / rate_per_s) * 1000.0) as u64
+    }
+
+    fn push(&mut self, at: u64, ev: Event) {
+        self.seq += 1;
+        self.queue.push(Reverse((at, self.seq, ev)));
+    }
+
+    fn send(&mut self, from: usize, to: usize, msg: Msg) {
+        let delay = self.cfg.latency.sample(from, to, &mut self.rng);
+        self.seq += 1;
+        let id = self.seq;
+        self.messages += 1;
+        self.bytes += encode(&msg).len() as u64;
+        if self.record_trace {
+            self.trace.push((self.now + delay, from, to, kind_of(&msg), id));
+        }
+        self.payloads.insert(id, msg);
+        self.push(self.now + delay, Event::Deliver { to, from, seq: id });
+    }
+
+    fn dispatch(&mut self, from: usize, outs: Vec<Out>) {
+        for o in outs {
+            match o {
+                Out::Broadcast(m) => {
+                    for to in 0..self.nodes.len() {
+                        if to != from {
+                            self.send(from, to, m.clone());
+                        }
+                    }
+                }
+                Out::SendTo(to, m) => {
+                    if to as usize != from {
+                        self.send(from, to as usize, m);
+                    }
+                }
+                Out::Timer { at_ms, kind } => {
+                    let (view, propose) = match kind {
+                        TimerKind::ViewTimeout(v) => (v, false),
+                        TimerKind::Propose(v) => (v, true),
+                    };
+                    self.push(at_ms, Event::Timer { node: from, view, propose });
+                }
+            }
+        }
+    }
+
+    pub fn run(&mut self) {
+        while let Some(Reverse((at, _, ev))) = self.queue.pop() {
+            if at > self.cfg.duration_ms {
+                break;
+            }
+            self.now = at;
+            self.step(ev);
+        }
+        self.now = self.cfg.duration_ms;
+    }
+
+    fn step(&mut self, ev: Event) {
+        match ev {
+            Event::Deliver { to, from: _, seq } => {
+                if let Some(msg) = self.payloads.remove(&seq) {
+                    let outs = self.nodes[to].on_message(self.now, msg);
+                    self.dispatch(to, outs);
+                }
+            }
+            Event::Timer { node, view, propose } => {
+                let kind = if propose { TimerKind::Propose(view) } else { TimerKind::ViewTimeout(view) };
+                let outs = self.nodes[node].on_timer(self.now, kind);
+                self.dispatch(node, outs);
+            }
+            Event::Mine { node } => {
+                self.mine(node);
+                let at = self.exp_delay(self.cfg.mining_jobs_per_s[node]);
+                self.push(at, Event::Mine { node });
+            }
+            Event::Transfer => {
+                self.transfer();
+                let at = self.exp_delay(self.cfg.transfers_per_s);
+                self.push(at, Event::Transfer);
+            }
+            Event::JobPost { user } => {
+                self.post_job(user);
+                let at = self.exp_delay(self.cfg.job_posts_per_s[user]);
+                self.push(at, Event::JobPost { user });
+            }
+        }
+    }
+
+    /// One real mining job: random inputs, every slice scored, winners submitted.
+    fn mine(&mut self, i: usize) {
+        if self.nodes[i].behavior == Behavior::Silent {
+            return;
+        }
+        let Some((_, beacon, target, miner)) = self.nodes[i].mining_context() else { return };
+        self.mine_round[i] += 1;
+        let p = self.cfg.params.slice;
+        let tag = (i as u64) << 32 | self.mine_round[i];
+        let job = MinerJob::new(p, beacon, miner, sample_matrix(p.n, tag * 2), sample_matrix(p.n, tag * 2 + 1));
+        let (ap, bp) = job.noisy_inputs();
+        let nb = p.row_blocks();
+        for bi in 0..nb {
+            for bj in 0..nb {
+                for l in 0..p.chunks() {
+                    if slice_score(&ap, &bp, &job.seed, &p, bi, bj, l) < target {
+                        let bytes = job.ticket(bi as u32, bj as u32, l as u32).to_bytes();
+                        let outs = self.nodes[i].submit_tx(self.now, Tx::Ticket { miner: i as u16, bytes });
+                        self.dispatch(i, outs);
+                    }
+                }
+            }
+        }
+    }
+
+    fn transfer(&mut self) {
+        let n = self.nodes.len();
+        let users = self.cfg.users as usize;
+        if users < 2 {
+            return;
+        }
+        let from = n + self.rng.gen_range(0..users);
+        let mut to = n + self.rng.gen_range(0..users);
+        if to == from {
+            to = n + (to - n + 1) % users;
+        }
+        let nonce = self.user_nonce[from];
+        self.user_nonce[from] += 1;
+        let sig = user_key(from as u32).sign(&transfer_message(from as u32, to as u32, 1, nonce));
+        let tx = Tx::Transfer { from: from as u32, to: to as u32, amount: 1, nonce, sig };
+        let entry = self.rng.gen_range(0..n);
+        let outs = self.nodes[entry].submit_tx(self.now, tx);
+        self.dispatch(entry, outs);
+    }
+
+    fn post_job(&mut self, user: usize) {
+        let n = self.nodes.len();
+        let account = n + user;
+        let nonce = self.user_nonce[account];
+        self.user_nonce[account] += 1;
+        let p = self.cfg.params.slice;
+        let input_seed = 7_000_000 + (account as u64) * 100_000 + nonce;
+        let input_root = pulsar_core::matrix::commit_b(&sample_matrix(p.n, input_seed), &p).root();
+        let fee = 1_000;
+        let msg = job_post_message(account as u32, nonce, 0, fee, &input_root, input_seed);
+        let sig = user_key(account as u32).sign(&msg);
+        let tx = Tx::JobPost { poster: account as u32, nonce, model: 0, fee, input_root, input_seed, sig };
+        let entry = self.rng.gen_range(0..n);
+        let outs = self.nodes[entry].submit_tx(self.now, tx);
+        self.dispatch(entry, outs);
+    }
+
+    pub fn honest(&self) -> Vec<usize> {
+        (0..self.nodes.len()).filter(|i| self.nodes[*i].behavior == Behavior::Honest).collect()
+    }
+
+    pub fn report(&self) -> SimReport {
+        SimReport::from_sim(self)
+    }
+}
+
+fn pct(sorted: &[u64], q: f64) -> u64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    sorted[((sorted.len() - 1) as f64 * q).round() as usize]
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Dist {
+    pub count: usize,
+    pub p50: u64,
+    pub p90: u64,
+    pub p99: u64,
+    pub max: u64,
+}
+
+impl Dist {
+    pub fn of(mut v: Vec<u64>) -> Self {
+        v.sort_unstable();
+        Dist { count: v.len(), p50: pct(&v, 0.5), p90: pct(&v, 0.9), p99: pct(&v, 0.99), max: v.last().copied().unwrap_or(0) }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SimReport {
+    pub duration_ms: u64,
+    pub honest_nodes: usize,
+    pub min_finalized_height: u64,
+    pub blocks_per_s: f64,
+    /// Proposal → finalized, over every honest node and block.
+    pub finality_ms: Dist,
+    /// Proposal → notarized (block is in).
+    pub notarize_ms: Dist,
+    /// Client submit → finalized.
+    pub tx_latency_ms: Dist,
+    /// Checkpoint block proposal → dark finality (jury quorum seen).
+    pub dark_finality_ms: Dist,
+    pub checkpoints_dark_final: usize,
+    pub checkpoints_total: usize,
+    /// Heights where two honest nodes finalized different blocks.
+    pub safety_violations: usize,
+    pub slashed: Vec<String>,
+    pub orbits_started: usize,
+    pub tickets_accepted: usize,
+    pub jobs_settled: usize,
+    pub messages: u64,
+    pub bytes: u64,
+}
+
+impl SimReport {
+    fn from_sim(sim: &Sim) -> Self {
+        let honest = sim.honest();
+        let first = honest[0];
+        let mut fin = Vec::new();
+        let mut not = Vec::new();
+        let mut txl = Vec::new();
+        let mut dark = Vec::new();
+        let (mut cps, mut cps_dark) = (0, 0);
+        for &i in &honest {
+            let m = &sim.nodes[i].metrics;
+            for b in &m.blocks {
+                fin.push(b.finalized_ms.saturating_sub(b.proposed_ms));
+                not.push(b.notarized_ms.saturating_sub(b.proposed_ms));
+            }
+            txl.extend(m.tx_latency_ms.iter().copied());
+            for c in &m.checkpoints {
+                cps += 1;
+                if let Some(d) = c.dark_final_ms {
+                    cps_dark += 1;
+                    dark.push(d.saturating_sub(c.block_proposed_ms));
+                }
+            }
+        }
+        let mut by_height: BTreeMap<u64, Hash> = BTreeMap::new();
+        let mut violations = 0;
+        for &i in &honest {
+            for (_, h, height, _) in &sim.nodes[i].chain {
+                match by_height.get(height) {
+                    Some(prev) if prev != h => violations += 1,
+                    None => {
+                        by_height.insert(*height, *h);
+                    }
+                    _ => {}
+                }
+            }
+            violations += sim.nodes[i].metrics.ledger_events.iter().filter(|e| e.starts_with("SAFETY VIOLATION")).count();
+        }
+        let events = &sim.nodes[first].metrics.ledger_events;
+        let min_h = honest.iter().map(|i| sim.nodes[*i].finalized_height()).min().unwrap_or(0);
+        SimReport {
+            duration_ms: sim.cfg.duration_ms,
+            honest_nodes: honest.len(),
+            min_finalized_height: min_h,
+            blocks_per_s: min_h as f64 / (sim.cfg.duration_ms as f64 / 1000.0),
+            finality_ms: Dist::of(fin),
+            notarize_ms: Dist::of(not),
+            tx_latency_ms: Dist::of(txl),
+            dark_finality_ms: Dist::of(dark),
+            checkpoints_dark_final: cps_dark,
+            checkpoints_total: cps,
+            safety_violations: violations,
+            slashed: events.iter().filter(|e| e.starts_with("Slashed")).cloned().collect(),
+            orbits_started: events.iter().filter(|e| e.starts_with("OrbitStarted")).count(),
+            tickets_accepted: sim.nodes[first].ledger.seen_tickets.len(),
+            jobs_settled: events.iter().filter(|e| e.starts_with("JobSettled")).count(),
+            messages: sim.messages,
+            bytes: sim.bytes,
+        }
+    }
+}

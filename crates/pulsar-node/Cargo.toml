@@ -1,0 +1,19 @@
+[package]
+name = "pulsar-node"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Pulsar MVP: two-clock consensus, gravity, dark jury, routed demand, light client, devnet and simulator"
+
+[dependencies]
+pulsar-core = { path = "../pulsar-core" }
+pulsar-crypto = { path = "../pulsar-crypto" }
+blake3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-big-array = "0.5"
+bincode = "1.3"
+rand.workspace = true
+rand_chacha.workspace = true
+rayon.workspace = true
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }

@@ -1,0 +1,490 @@
+//! Deterministic ledger: accounts, gravity, tickets, jobs, seals, slashing, orbit handoffs.
+//!
+//! Every node applies the same finalized blocks in the same order, so every derived value
+//! (beacons, committees, ticket targets, job routes) agrees without extra messages.
+//!
+//! Orbit timing (the slow clock): when the first finalized block with a view in orbit k
+//! arrives, the ledger fixes beacon(k+1), committee(k+1) and target(k+1) from the state
+//! *before* that block. So tickets mined in orbit k−1 decide who votes in orbit k+1.
+
+use crate::params::{ChainParams, Genesis};
+use crate::types::*;
+use pulsar_core::merkle::{leaf_hash, MerkleTree};
+use pulsar_core::ticket::{verify, Ticket};
+use pulsar_crypto::bls::{self, PkBytes};
+use pulsar_crypto::line::{id_commitment, message_x, unmask, verify_opening};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+#[derive(Clone, Debug)]
+pub struct Grant {
+    pub amount: u64,
+    pub start: u64,
+    pub span: u64,
+}
+
+impl Grant {
+    /// Unvested part at `height`: linear decay from `amount` to 0 over `span` blocks.
+    pub fn unvested(&self, height: u64) -> u64 {
+        let age = height.saturating_sub(self.start);
+        if age >= self.span {
+            return 0;
+        }
+        ((self.amount as u128 * (self.span - age) as u128) / self.span as u128) as u64
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ValidatorState {
+    pub id: ValidatorId,
+    pub pk: PkBytes,
+    pub juror_commit: Hash,
+    pub miner_id: Hash,
+    pub grants: Vec<Grant>,
+    pub slashed: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct AccountState {
+    pub pk: PkBytes,
+    pub balance: u64,
+    pub nonce: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Committee {
+    pub orbit: u64,
+    pub members: Vec<Member>,
+    pub total: u64,
+}
+
+impl Committee {
+    pub fn quorum(&self) -> u64 {
+        self.total * 2 / 3 + 1
+    }
+
+    pub fn index_of(&self, id: ValidatorId) -> Option<usize> {
+        self.members.iter().position(|m| m.id == id)
+    }
+
+    pub fn weight_of(&self, id: ValidatorId) -> u64 {
+        self.index_of(id).map(|i| self.members[i].weight).unwrap_or(0)
+    }
+
+    pub fn bitmap_weight(&self, bits: &[u8]) -> u64 {
+        self.members.iter().enumerate().filter(|(i, _)| bitmap_get(bits, *i)).map(|(_, m)| m.weight).sum()
+    }
+
+    pub fn bitmap_pks(&self, bits: &[u8]) -> Vec<PkBytes> {
+        self.members.iter().enumerate().filter(|(i, _)| bitmap_get(bits, *i)).map(|(_, m)| m.pk).collect()
+    }
+
+    /// Weighted pick by a 32-byte random value (leaders, job routing).
+    pub fn pick(&self, rnd: &Hash) -> ValidatorId {
+        let x = u128::from_le_bytes(rnd[..16].try_into().unwrap()) % self.total.max(1) as u128;
+        let mut acc = 0u128;
+        for m in &self.members {
+            acc += m.weight as u128;
+            if x < acc {
+                return m.id;
+            }
+        }
+        self.members.last().map(|m| m.id).unwrap_or(0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobStatus {
+    Open,
+    Routed(ValidatorId),
+    Done,
+    Refunded,
+}
+
+#[derive(Clone, Debug)]
+pub struct Job {
+    pub id: Hash,
+    pub poster: AccountId,
+    pub model: u32,
+    pub fee: u64,
+    pub input_root: Hash,
+    pub input_seed: u64,
+    pub posted_orbit: u64,
+    pub routed_orbit: u64,
+    pub status: JobStatus,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LedgerEvent {
+    OrbitStarted { orbit: u64, committee_size: usize, total_weight: u64, target: u64 },
+    TicketAccepted { miner: ValidatorId, orbit: u64 },
+    TicketRejected { miner: ValidatorId, reason: String },
+    Slashed { validator: ValidatorId, burned: u64, reason: &'static str },
+    JobRouted { job: Hash, poster: AccountId, server: ValidatorId },
+    JobSettled { job: Hash, server: ValidatorId, paid: u64, burned: u64, bonus: u64 },
+    JobRefunded { job: Hash },
+    TxRejected { reason: String },
+}
+
+pub struct Ledger {
+    pub params: ChainParams,
+    pub validators: Vec<ValidatorState>,
+    pub accounts: Vec<AccountState>,
+    pub models: Vec<Hash>,
+    pub height: u64,
+    pub last_view: u64,
+    /// Orbits up to and including this one have their beacon/committee/target fixed.
+    pub known_orbit: u64,
+    pub beacons: BTreeMap<u64, Hash>,
+    pub committees: BTreeMap<u64, Committee>,
+    pub targets: BTreeMap<u64, u64>,
+    pub tickets_in_orbit: BTreeMap<u64, Vec<Hash>>,
+    pub ticket_roots: BTreeMap<u64, Hash>,
+    pub ticket_bytes: HashMap<Hash, Vec<u8>>,
+    pub seen_tickets: HashSet<Hash>,
+    pub jobs: BTreeMap<Hash, Job>,
+    pub seals: HashMap<Hash, Seal>,
+    pub burned: u64,
+    pub minted: u64,
+}
+
+impl Ledger {
+    pub fn genesis(g: &Genesis) -> Self {
+        let p = g.params.clone();
+        let validators: Vec<ValidatorState> = g
+            .validators
+            .iter()
+            .map(|v| ValidatorState {
+                id: v.id,
+                pk: v.pk,
+                juror_commit: v.juror_commit,
+                miner_id: v.miner_id,
+                // Genesis gravity vests ten times slower than ticket rewards so the chain can
+                // start before any tickets exist, yet still hands power to miners over time.
+                grants: vec![Grant { amount: v.gravity, start: 0, span: p.vesting_blocks * 10 }],
+                slashed: false,
+            })
+            .collect();
+        let accounts = g.accounts.iter().map(|a| AccountState { pk: a.pk, balance: a.balance, nonce: 0 }).collect();
+        let mut l = Ledger {
+            validators,
+            accounts,
+            models: g.models.clone(),
+            height: 0,
+            last_view: 0,
+            known_orbit: 1,
+            beacons: BTreeMap::new(),
+            committees: BTreeMap::new(),
+            targets: BTreeMap::new(),
+            tickets_in_orbit: BTreeMap::new(),
+            ticket_roots: BTreeMap::new(),
+            ticket_bytes: HashMap::new(),
+            seen_tickets: HashSet::new(),
+            jobs: BTreeMap::new(),
+            seals: HashMap::new(),
+            burned: 0,
+            minted: 0,
+            params: p,
+        };
+        let c0 = l.build_committee(0);
+        l.beacons.insert(0, g.beacon);
+        l.beacons.insert(1, hash_of("pulsar v0 beacon", &[&g.beacon, b"orbit 1"]));
+        l.committees.insert(0, c0.clone());
+        l.committees.insert(1, Committee { orbit: 1, ..c0 });
+        l.targets.insert(0, l.params.initial_target);
+        l.targets.insert(1, l.params.initial_target);
+        l
+    }
+
+    pub fn gravity(&self, v: ValidatorId, height: u64) -> u64 {
+        let val = &self.validators[v as usize];
+        if val.slashed {
+            return 0;
+        }
+        val.grants.iter().map(|g| g.unvested(height)).sum()
+    }
+
+    fn build_committee(&self, orbit: u64) -> Committee {
+        let members: Vec<Member> = self
+            .validators
+            .iter()
+            .map(|v| Member { id: v.id, pk: v.pk, weight: self.gravity(v.id, self.height) })
+            .filter(|m| m.weight > 0)
+            .collect();
+        let total = members.iter().map(|m| m.weight).sum();
+        Committee { orbit, members, total }
+    }
+
+    pub fn committee(&self, orbit: u64) -> Option<&Committee> {
+        self.committees.get(&orbit)
+    }
+
+    pub fn beacon(&self, orbit: u64) -> Option<Hash> {
+        self.beacons.get(&orbit).copied()
+    }
+
+    pub fn orbit_of(&self, view: u64) -> u64 {
+        self.params.orbit_of(view)
+    }
+
+    pub fn apply_block(&mut self, block: &Block) -> Vec<LedgerEvent> {
+        let mut events = Vec::new();
+        let orbit = self.orbit_of(block.header.view);
+        while self.known_orbit <= orbit {
+            events.extend(self.start_orbit(self.known_orbit, &block.header.hash()));
+        }
+        for tx in &block.txs {
+            match self.apply_tx(tx, orbit) {
+                Ok(mut ev) => events.append(&mut ev),
+                Err(reason) => events.push(LedgerEvent::TxRejected { reason }),
+            }
+        }
+        self.height = block.header.height;
+        self.last_view = block.header.view;
+        events
+    }
+
+    /// First finalized block of orbit k seen: fix everything orbit k+1 needs.
+    fn start_orbit(&mut self, k: u64, trigger: &Hash) -> Vec<LedgerEvent> {
+        let mut events = Vec::new();
+        // STUB: the beacon is a hash chain over finalized blocks. The leader of the trigger
+        // block could grind it; production uses a threshold signature (unique, unbiasable).
+        let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], trigger]);
+        self.beacons.insert(k + 1, beacon_next);
+        let committee = self.build_committee(k + 1);
+        let target = self.next_target(k);
+        self.targets.insert(k + 1, target);
+        events.push(LedgerEvent::OrbitStarted {
+            orbit: k + 1,
+            committee_size: committee.members.len(),
+            total_weight: committee.total,
+            target,
+        });
+        self.committees.insert(k + 1, committee);
+        let closed = k.saturating_sub(1);
+        let ids = self.tickets_in_orbit.get(&closed).cloned().unwrap_or_default();
+        self.ticket_roots.insert(closed, ticket_root(&ids));
+        events.extend(self.route_jobs(k));
+        self.known_orbit = k + 1;
+        events
+    }
+
+    /// Aim for `tickets_per_orbit`: scale the target by desired/actual of the last full
+    /// orbit, at most 2× either way per step.
+    fn next_target(&self, k: u64) -> u64 {
+        let current = self.targets.get(&k).copied().unwrap_or(self.params.initial_target);
+        let Some(done) = k.checked_sub(1) else { return current };
+        let actual = self.tickets_in_orbit.get(&done).map(|v| v.len() as u64).unwrap_or(0);
+        let factor = (self.params.tickets_per_orbit as f64 / actual.max(1) as f64).clamp(0.5, 2.0);
+        ((current as f64) * factor).min(u64::MAX as f64) as u64
+    }
+
+    /// Jobs posted in orbit k−1 are routed with beacon(k+1), fixed only now, after they
+    /// were posted, so posters can't steer them. Overdue routed jobs are refunded.
+    fn route_jobs(&mut self, k: u64) -> Vec<LedgerEvent> {
+        let mut events = Vec::new();
+        let beacon = self.beacons[&(k + 1)];
+        let committee = self.committees[&(k + 1)].clone();
+        let timeout = self.params.job_timeout_orbits;
+        let mut refunds = Vec::new();
+        for job in self.jobs.values_mut() {
+            match job.status {
+                JobStatus::Open if job.posted_orbit + 1 <= k => {
+                    let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &job.id]));
+                    job.status = JobStatus::Routed(server);
+                    job.routed_orbit = k;
+                    events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
+                }
+                JobStatus::Routed(_) if job.routed_orbit + timeout <= k => {
+                    job.status = JobStatus::Refunded;
+                    refunds.push((job.poster, job.fee, job.id));
+                }
+                _ => {}
+            }
+        }
+        for (poster, fee, id) in refunds {
+            self.accounts[poster as usize].balance += fee;
+            events.push(LedgerEvent::JobRefunded { job: id });
+        }
+        events
+    }
+
+    fn apply_tx(&mut self, tx: &Tx, orbit: u64) -> Result<Vec<LedgerEvent>, String> {
+        match tx {
+            Tx::Transfer { from, to, amount, nonce, sig } => self.transfer(*from, *to, *amount, *nonce, sig),
+            Tx::Ticket { miner, bytes } => Ok(vec![self.ticket(*miner, bytes, orbit)]),
+            Tx::JobPost { poster, nonce, model, fee, input_root, input_seed, sig } => {
+                self.job_post(*poster, *nonce, *model, *fee, input_root, *input_seed, sig, orbit)
+            }
+            Tx::JobResult { job, server, output_root, ticket, sig } => self.job_result(job, *server, output_root, ticket, sig),
+            Tx::Seal(seal) => self.seal(seal, orbit),
+            Tx::Evidence(ev) => self.evidence(ev),
+        }
+    }
+
+    fn transfer(&mut self, from: AccountId, to: AccountId, amount: u64, nonce: u64, sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+        let acct = self.accounts.get(from as usize).ok_or("unknown sender")?;
+        if (to as usize) >= self.accounts.len() {
+            return Err("unknown recipient".into());
+        }
+        if acct.nonce != nonce || acct.balance < amount {
+            return Err("bad nonce or balance".into());
+        }
+        if !bls::verify(&acct.pk, &transfer_message(from, to, amount, nonce), sig) {
+            return Err("bad transfer signature".into());
+        }
+        self.accounts[from as usize].balance -= amount;
+        self.accounts[from as usize].nonce += 1;
+        self.accounts[to as usize].balance += amount;
+        Ok(vec![])
+    }
+
+    fn ticket(&mut self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> LedgerEvent {
+        let reject = |reason: &str| LedgerEvent::TicketRejected { miner, reason: reason.into() };
+        let Some(val) = self.validators.get(miner as usize) else { return reject("unknown miner") };
+        if val.slashed {
+            return reject("miner slashed");
+        }
+        let Some(t) = Ticket::from_bytes(bytes, &self.params.slice) else { return reject("malformed") };
+        if t.miner != val.miner_id {
+            return reject("ticket seed bound to another miner");
+        }
+        // Tickets may use this orbit's beacon or the previous one (in-flight at the boundary).
+        let Some(beacon_orbit) = [orbit, orbit.saturating_sub(1)].into_iter().find(|o| self.beacons.get(o) == Some(&t.beacon)) else {
+            return reject("stale or unknown beacon");
+        };
+        let id = t.id();
+        if self.seen_tickets.contains(&id) {
+            return reject("duplicate");
+        }
+        let target = self.targets.get(&beacon_orbit).copied().unwrap_or(self.params.initial_target);
+        if let Err(e) = verify(&t, &self.params.slice, target) {
+            return reject(&format!("{e:?}"));
+        }
+        self.seen_tickets.insert(id);
+        self.tickets_in_orbit.entry(orbit).or_default().push(id);
+        self.ticket_bytes.insert(id, bytes.to_vec());
+        let reward = self.params.ticket_reward;
+        self.minted += reward;
+        let start = self.height;
+        let span = self.params.vesting_blocks;
+        self.validators[miner as usize].grants.push(Grant { amount: reward, start, span });
+        LedgerEvent::TicketAccepted { miner, orbit }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn job_post(&mut self, poster: AccountId, nonce: u64, model: u32, fee: u64, input_root: &Hash, input_seed: u64, sig: &[u8; 96], orbit: u64) -> Result<Vec<LedgerEvent>, String> {
+        let acct = self.accounts.get(poster as usize).ok_or("unknown poster")?;
+        if (model as usize) >= self.models.len() {
+            return Err("model not whitelisted".into());
+        }
+        if acct.nonce != nonce || acct.balance < fee || fee == 0 {
+            return Err("bad nonce, balance or fee".into());
+        }
+        if !bls::verify(&acct.pk, &job_post_message(poster, nonce, model, fee, input_root, input_seed), sig) {
+            return Err("bad job signature".into());
+        }
+        let id = job_id(poster, nonce, input_root);
+        self.accounts[poster as usize].balance -= fee;
+        self.accounts[poster as usize].nonce += 1;
+        self.jobs.insert(id, Job { id, poster, model, fee, input_root: *input_root, input_seed, posted_orbit: orbit, routed_orbit: 0, status: JobStatus::Open });
+        Ok(vec![])
+    }
+
+    fn job_result(&mut self, id: &Hash, server: ValidatorId, output_root: &Hash, ticket: &[u8], sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+        let job = self.jobs.get(id).ok_or("unknown job")?.clone();
+        if job.status != JobStatus::Routed(server) {
+            return Err("job not routed to this server".into());
+        }
+        let val = self.validators.get(server as usize).ok_or("unknown server")?;
+        if !bls::verify(&val.pk, &job_result_message(id, server, output_root), sig) {
+            return Err("bad result signature".into());
+        }
+        let t = Ticket::from_bytes(ticket, &self.params.slice).ok_or("malformed job ticket")?;
+        // Job binding (real): the slice multiplies the whitelisted model's committed weights
+        // by the job's committed input, and was mined by the server.
+        if t.root_a != self.models[job.model as usize] || t.root_b != job.input_root || t.miner != val.miner_id {
+            return Err("ticket not bound to this job".into());
+        }
+        verify(&t, &self.params.slice, u64::MAX).map_err(|e| format!("job ticket invalid: {e:?}"))?;
+        // STUB: a replay check (TOPLOC-style) would confirm B really is model activations
+        // for the posted prompt. The MVP trusts the committed input.
+        let burned = (job.fee as f64 * self.params.fee_burn) as u64;
+        let paid = job.fee - burned;
+        let bonus = self.params.job_bonus;
+        self.burned += burned;
+        self.minted += bonus;
+        // Design rule: usefulness pays liquid rewards, never gravity.
+        self.accounts[server as usize].balance += paid + bonus;
+        self.jobs.get_mut(id).unwrap().status = JobStatus::Done;
+        Ok(vec![LedgerEvent::JobSettled { job: *id, server, paid, burned, bonus }])
+    }
+
+    fn seal(&mut self, seal: &Seal, orbit: u64) -> Result<Vec<LedgerEvent>, String> {
+        if seal.orbit != orbit + 1 {
+            return Err("seals must target the next orbit".into());
+        }
+        if seal.seats == 0 || self.seals.contains_key(&seal.nullifier) {
+            return Err("empty or duplicate seal".into());
+        }
+        self.seals.insert(seal.nullifier, seal.clone());
+        Ok(vec![])
+    }
+
+    fn slash(&mut self, v: ValidatorId, reason: &'static str) -> Vec<LedgerEvent> {
+        let burned = self.gravity(v, self.height);
+        let val = &mut self.validators[v as usize];
+        if val.slashed {
+            return vec![];
+        }
+        val.slashed = true;
+        self.burned += burned;
+        vec![LedgerEvent::Slashed { validator: v, burned, reason }]
+    }
+
+    fn evidence(&mut self, ev: &Evidence) -> Result<Vec<LedgerEvent>, String> {
+        match ev {
+            Evidence::DoubleVote(a, b) => {
+                let ok = a.voter == b.voter
+                    && a.kind == b.kind
+                    && a.kind != VoteKind::Nullify
+                    && a.view == b.view
+                    && a.block != b.block;
+                let pk = self.validators.get(a.voter as usize).ok_or("unknown voter")?.pk;
+                let signed = |v: &Vote| bls::verify(&pk, &vote_message(v.kind, v.view, &v.block), &v.sig);
+                if !ok || !signed(a) || !signed(b) {
+                    return Err("not an equivocation".into());
+                }
+                Ok(self.slash(a.voter, "consensus double vote"))
+            }
+            Evidence::JurorDoubleVote(a, b) => {
+                if a.nullifier != b.nullifier || a.checkpoint != b.checkpoint || a.block == b.block {
+                    return Err("not a juror double vote".into());
+                }
+                let seal = self.seals.get(&a.nullifier).ok_or("unknown seat")?;
+                let (xa, xb) = (message_x(&jury_message(a.checkpoint, &a.block)), message_x(&jury_message(b.checkpoint, &b.block)));
+                if !verify_opening(&seal.line, &xa, &a.opening) || !verify_opening(&seal.line, &xb, &b.opening) {
+                    return Err("openings do not match the seat".into());
+                }
+                let id = unmask(&xa, &a.opening, &xb, &b.opening).ok_or("same point twice")?;
+                let commit = id_commitment(&id);
+                let v = self.validators.iter().find(|v| v.juror_commit == commit).map(|v| v.id).ok_or("unmasked id not registered")?;
+                Ok(self.slash(v, "juror double vote (unmasked)"))
+            }
+        }
+    }
+
+    /// Merkle proof that ticket `id` is in orbit `orbit`'s ticket root (light-client sampling).
+    pub fn ticket_proof(&self, orbit: u64, index: usize) -> Option<(Vec<u8>, Vec<Hash>)> {
+        let ids = self.tickets_in_orbit.get(&orbit)?;
+        let id = ids.get(index)?;
+        let tree = MerkleTree::from_leaves(ids.iter().map(|i| leaf_hash(i)).collect());
+        Some((self.ticket_bytes.get(id)?.clone(), tree.path(index)))
+    }
+}
+
+pub fn ticket_root(ids: &[Hash]) -> Hash {
+    if ids.is_empty() {
+        return [0u8; 32];
+    }
+    MerkleTree::from_leaves(ids.iter().map(|i| leaf_hash(i)).collect()).root()
+}

@@ -1,0 +1,812 @@
+//! A Pulsar node as a deterministic state machine: messages and timers in, messages and
+//! timers out. The devnet (real TCP) and the simulator (virtual time) both drive this.
+//!
+//! Spin (fast clock) is a Simplex-style BFT protocol weighted by gravity:
+//!   leader proposes (hop 1) → notarize votes (hop 2, block is in) → finalize votes (hop 3).
+//! A view that stalls past its timeout is nullified and the next leader takes over.
+
+use crate::jury::{self, SeatSecret};
+use crate::ledger::{Committee, JobStatus, Ledger, LedgerEvent};
+use crate::params::{identity, model_weights, ChainParams, Genesis, Identity};
+use crate::types::*;
+use pulsar_core::matrix::sample_matrix;
+use pulsar_core::ticket::MinerJob;
+use pulsar_crypto::bls;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TimerKind {
+    ViewTimeout(View),
+    Propose(View),
+}
+
+#[derive(Clone, Debug)]
+pub enum Out {
+    Broadcast(Msg),
+    SendTo(ValidatorId, Msg),
+    Timer { at_ms: u64, kind: TimerKind },
+}
+
+/// Scripted misbehaviour for attack simulations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Behavior {
+    Honest,
+    /// Sends nothing (crash or withholding).
+    Silent,
+    /// As leader, sends conflicting blocks to two halves of the network; as voter, signs
+    /// every block it sees in a view (notarize and finalize).
+    Equivocate,
+    /// As a juror, votes for the real checkpoint block and for a fake one.
+    JurorDoubleVote,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct BlockRecord {
+    pub view: View,
+    pub height: u64,
+    pub proposer: ValidatorId,
+    pub proposed_ms: u64,
+    pub notarized_ms: u64,
+    pub finalized_ms: u64,
+    pub txs: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct CheckpointRecord {
+    pub checkpoint: u64,
+    pub block_view: View,
+    pub block_proposed_ms: u64,
+    pub spin_final_ms: u64,
+    pub dark_final_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Metrics {
+    pub blocks: Vec<BlockRecord>,
+    pub tx_latency_ms: Vec<u64>,
+    pub checkpoints: Vec<CheckpointRecord>,
+    pub ledger_events: Vec<String>,
+    pub evidence_sent: usize,
+    pub nullified_views: usize,
+}
+
+#[derive(Default)]
+struct Sent {
+    notarize: Vec<Hash>,
+    nullify: bool,
+    finalize: Vec<Hash>,
+}
+
+pub struct Node {
+    pub id: ValidatorId,
+    pub behavior: Behavior,
+    pub ident: Identity,
+    pub params: ChainParams,
+    pub ledger: Ledger,
+    pub view: View,
+    blocks: HashMap<Hash, Block>,
+    block_sigs: HashMap<Hash, [u8; 96]>,
+    requested: HashSet<Hash>,
+    proposals: HashMap<View, Vec<Hash>>,
+    notarized: BTreeMap<View, (Hash, Cert)>,
+    nullified: BTreeMap<View, Cert>,
+    pub finalized_certs: BTreeMap<u64, Cert>,
+    votes: HashMap<(View, VoteKind), BTreeMap<ValidatorId, Vec<Vote>>>,
+    sent: HashMap<View, Sent>,
+    relayed: HashSet<(View, VoteKind, Hash)>,
+    proposed: HashSet<View>,
+    /// Finalized chain: (view, hash, height, proposed_ms).
+    pub chain: Vec<(View, Hash, u64, u64)>,
+    notarized_at: HashMap<Hash, u64>,
+    deferred: Vec<Msg>,
+    mempool: VecDeque<Tx>,
+    mempool_seen: HashSet<Hash>,
+    final_txs: HashSet<Hash>,
+    submitted: HashMap<Hash, u64>,
+    seats: HashMap<u64, SeatSecret>,
+    sealed_orbits: HashSet<u64>,
+    pending_seals: Vec<Seal>,
+    finalized_set: HashSet<Hash>,
+    jury_seen: HashMap<u64, HashMap<Hash, JuryVote>>,
+    jury_tally: HashMap<(u64, Hash), u32>,
+    dark_final: BTreeMap<u64, Hash>,
+    next_checkpoint: u64,
+    handoff_votes: HashMap<u64, BTreeMap<ValidatorId, HandoffVote>>,
+    pub handoff_certs: BTreeMap<u64, HandoffCert>,
+    served_jobs: HashSet<Hash>,
+    pub metrics: Metrics,
+    pub now_ms: u64,
+}
+
+fn genesis_header() -> Header {
+    Header { height: 0, view: 0, parent: [0; 32], parent_view: 0, proposer: 0, tx_root: [0; 32], time_ms: 0 }
+}
+
+pub fn tx_root(txs: &[Tx]) -> Hash {
+    let ids: Vec<Hash> = txs.iter().map(tx_hash).collect();
+    crate::ledger::ticket_root(&ids)
+}
+
+impl Node {
+    pub fn new(id: ValidatorId, genesis: &Genesis, behavior: Behavior) -> Self {
+        let g = Block { header: genesis_header(), txs: vec![] };
+        let gh = g.header.hash();
+        let dummy = Cert { kind: VoteKind::Notarize, view: 0, block: gh, signers: vec![], agg: [0; 96] };
+        let mut n = Node {
+            id,
+            behavior,
+            ident: identity(id),
+            params: genesis.params.clone(),
+            ledger: Ledger::genesis(genesis),
+            view: 0,
+            blocks: HashMap::from([(gh, g)]),
+            block_sigs: HashMap::new(),
+            requested: HashSet::new(),
+            proposals: HashMap::new(),
+            notarized: BTreeMap::from([(0, (gh, dummy))]),
+            nullified: BTreeMap::new(),
+            finalized_certs: BTreeMap::new(),
+            votes: HashMap::new(),
+            sent: HashMap::new(),
+            relayed: HashSet::new(),
+            proposed: HashSet::new(),
+            chain: vec![(0, gh, 0, 0)],
+            notarized_at: HashMap::new(),
+            deferred: Vec::new(),
+            mempool: VecDeque::new(),
+            mempool_seen: HashSet::new(),
+            final_txs: HashSet::new(),
+            submitted: HashMap::new(),
+            seats: HashMap::new(),
+            sealed_orbits: HashSet::new(),
+            pending_seals: Vec::new(),
+            finalized_set: HashSet::from([gh]),
+            jury_seen: HashMap::new(),
+            jury_tally: HashMap::new(),
+            dark_final: BTreeMap::new(),
+            next_checkpoint: 0,
+            handoff_votes: HashMap::new(),
+            handoff_certs: BTreeMap::new(),
+            served_jobs: HashSet::new(),
+            metrics: Metrics::default(),
+            now_ms: 0,
+        };
+        n.draw_seats_for(1);
+        n
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    fn committee(&self, view: View) -> Option<&Committee> {
+        self.ledger.committee(self.params.orbit_of(view))
+    }
+
+    pub fn leader(&self, view: View) -> Option<ValidatorId> {
+        let o = self.params.orbit_of(view);
+        let (c, b) = (self.ledger.committee(o)?, self.ledger.beacon(o)?);
+        Some(c.pick(&hash_of("pulsar v0 leader", &[&b, &view.to_le_bytes()])))
+    }
+
+    fn in_committee(&self, view: View) -> bool {
+        self.committee(view).map(|c| c.index_of(self.id).is_some()).unwrap_or(false)
+    }
+
+    fn header_ok(&self, h: &Header) -> bool {
+        self.blocks.get(&h.parent).map(|p| p.header.height + 1 == h.height && p.header.view == h.parent_view).unwrap_or(false)
+            && h.parent_view < h.view
+    }
+
+    /// A parent is acceptable for view `v` if it is notarized and every view strictly
+    /// between them is nullified (Simplex's extension rule).
+    fn parent_ok(&self, h: &Header) -> bool {
+        self.notarized.get(&h.parent_view).map(|(b, _)| *b == h.parent).unwrap_or(false)
+            && (h.parent_view + 1..h.view).all(|w| self.nullified.contains_key(&w))
+    }
+
+    fn best_parent(&self, v: View) -> Option<(View, Hash)> {
+        let mut w = v.checked_sub(1)?;
+        loop {
+            if let Some((h, _)) = self.notarized.get(&w) {
+                return Some((w, *h));
+            }
+            if !self.nullified.contains_key(&w) {
+                return None;
+            }
+            w = w.checked_sub(1)?;
+        }
+    }
+
+    pub fn finalized_height(&self) -> u64 {
+        self.chain.last().map(|c| c.2).unwrap_or(0)
+    }
+
+    pub fn finalized_view(&self) -> View {
+        self.chain.last().map(|c| c.0).unwrap_or(0)
+    }
+
+    // ---------------------------------------------------------------- entry points
+
+    pub fn start(&mut self, now: u64) -> Vec<Out> {
+        self.now_ms = now;
+        let mut out = Vec::new();
+        self.submit_seals(1, &mut out);
+        self.enter_view(1, &mut out);
+        self.filter(out)
+    }
+
+    pub fn on_message(&mut self, now: u64, msg: Msg) -> Vec<Out> {
+        self.now_ms = now;
+        let mut out = Vec::new();
+        self.handle(msg, &mut out);
+        self.filter(out)
+    }
+
+    pub fn on_timer(&mut self, now: u64, kind: TimerKind) -> Vec<Out> {
+        self.now_ms = now;
+        let mut out = Vec::new();
+        match kind {
+            TimerKind::ViewTimeout(v) => self.timeout(v, &mut out),
+            TimerKind::Propose(v) => self.propose(v, &mut out),
+        }
+        self.filter(out)
+    }
+
+    /// A client hands this node a transaction.
+    pub fn submit_tx(&mut self, now: u64, tx: Tx) -> Vec<Out> {
+        self.now_ms = now;
+        self.submitted.insert(tx_hash(&tx), now);
+        let mut out = Vec::new();
+        self.add_tx(tx.clone());
+        out.push(Out::Broadcast(Msg::Tx(tx)));
+        self.filter(out)
+    }
+
+    fn filter(&self, out: Vec<Out>) -> Vec<Out> {
+        match self.behavior {
+            Behavior::Silent => out.into_iter().filter(|o| matches!(o, Out::Timer { .. })).collect(),
+            _ => out,
+        }
+    }
+
+    fn handle(&mut self, msg: Msg, out: &mut Vec<Out>) {
+        let mut queue = VecDeque::from([msg]);
+        while let Some(m) = queue.pop_front() {
+            match m {
+                Msg::Propose { block, sig } => self.on_propose(block, sig, out, &mut queue),
+                Msg::Vote(v) => self.on_vote(v, out, &mut queue),
+                Msg::Cert(c) => self.on_cert(c, out, &mut queue),
+                Msg::Tx(tx) => self.add_tx(tx),
+                Msg::Jury(j) => self.on_jury(j, out),
+                Msg::Handoff(h) => self.on_handoff(h),
+                Msg::BlockRequest { hash, from } => {
+                    if let (Some(b), Some(sig)) = (self.blocks.get(&hash), self.block_sigs.get(&hash)) {
+                        out.push(Out::SendTo(from, Msg::Propose { block: b.clone(), sig: *sig }));
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- views
+
+    fn enter_view(&mut self, v: View, out: &mut Vec<Out>) {
+        if v <= self.view {
+            return;
+        }
+        self.view = v;
+        out.push(Out::Timer { at_ms: self.now_ms + self.params.view_timeout_ms, kind: TimerKind::ViewTimeout(v) });
+        if self.leader(v) == Some(self.id) {
+            let parent_time = self.best_parent(v).and_then(|(_, h)| self.blocks.get(&h)).map(|b| b.header.time_ms).unwrap_or(0);
+            let at = self.now_ms.max(parent_time + self.params.min_block_ms);
+            out.push(Out::Timer { at_ms: at, kind: TimerKind::Propose(v) });
+        }
+    }
+
+    fn timeout(&mut self, v: View, out: &mut Vec<Out>) {
+        if self.view != v || self.notarized.contains_key(&v) {
+            return;
+        }
+        let mut queue = VecDeque::new();
+        self.send_vote(VoteKind::Nullify, v, [0; 32], out, &mut queue);
+        // Re-arm so a stuck view keeps re-broadcasting its nullify until it resolves.
+        out.push(Out::Timer { at_ms: self.now_ms + self.params.view_timeout_ms, kind: TimerKind::ViewTimeout(v) });
+        while let Some(m) = queue.pop_front() {
+            self.handle(m, out);
+        }
+    }
+
+    fn propose(&mut self, v: View, out: &mut Vec<Out>) {
+        if self.view != v || self.proposed.contains(&v) || self.leader(v) != Some(self.id) {
+            return;
+        }
+        let Some((pv, ph)) = self.best_parent(v) else { return };
+        let Some(parent) = self.blocks.get(&ph) else { return };
+        let height = parent.header.height + 1;
+        let pending: HashSet<Hash> = self.unfinalized_tx_hashes();
+        let txs: Vec<Tx> = self
+            .mempool
+            .iter()
+            .filter(|t| {
+                let h = tx_hash(t);
+                !pending.contains(&h) && !self.final_txs.contains(&h)
+            })
+            .take(self.params.max_txs_per_block)
+            .cloned()
+            .collect();
+        self.proposed.insert(v);
+        let make = |txs: Vec<Tx>, salt: u64| -> Block {
+            let header = Header { height, view: v, parent: ph, parent_view: pv, proposer: self.id, tx_root: tx_root(&txs), time_ms: self.now_ms + salt };
+            Block { header, txs }
+        };
+        let block = make(txs, 0);
+        let sig = self.ident.key.sign(&block.header.hash());
+        if self.behavior == Behavior::Equivocate {
+            // Conflicting twin: same height and view, different contents, sent to the other half.
+            let twin = make(vec![], 1);
+            let tsig = self.ident.key.sign(&twin.header.hash());
+            let n = self.committee(v).map(|c| c.members.clone()).unwrap_or_default();
+            for (i, m) in n.iter().enumerate() {
+                let (b, s) = if i % 2 == 0 { (block.clone(), sig) } else { (twin.clone(), tsig) };
+                out.push(Out::SendTo(m.id, Msg::Propose { block: b, sig: s }));
+            }
+            let mut q = VecDeque::new();
+            self.on_propose(block, sig, out, &mut q);
+            self.on_propose(twin, tsig, out, &mut q);
+            while let Some(m) = q.pop_front() {
+                self.handle(m, out);
+            }
+            return;
+        }
+        out.push(Out::Broadcast(Msg::Propose { block: block.clone(), sig }));
+        let mut q = VecDeque::new();
+        self.on_propose(block, sig, out, &mut q);
+        while let Some(m) = q.pop_front() {
+            self.handle(m, out);
+        }
+    }
+
+    fn unfinalized_tx_hashes(&self) -> HashSet<Hash> {
+        let fv = self.finalized_view();
+        self.notarized
+            .range(fv + 1..)
+            .filter_map(|(_, (h, _))| self.blocks.get(h))
+            .flat_map(|b| b.txs.iter().map(tx_hash))
+            .collect()
+    }
+
+    fn on_propose(&mut self, block: Block, sig: [u8; 96], out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        let v = block.header.view;
+        let Some(leader) = self.leader(v) else {
+            self.deferred.push(Msg::Propose { block, sig });
+            return;
+        };
+        let hash = block.header.hash();
+        if self.blocks.contains_key(&hash) || block.header.proposer != leader || block.header.tx_root != tx_root(&block.txs) {
+            return;
+        }
+        let pk = &self.committee(v).unwrap().members[self.committee(v).unwrap().index_of(leader).unwrap()].pk;
+        if !bls::verify(pk, &hash, &sig) {
+            return;
+        }
+        self.blocks.insert(hash, block);
+        self.block_sigs.insert(hash, sig);
+        self.proposals.entry(v).or_default().push(hash);
+        self.try_vote(v, out, queue);
+        // A late block may unblock voting in the current view or a stalled finalization.
+        if v != self.view {
+            self.try_vote(self.view, out, queue);
+        }
+        self.retry_finalize(out);
+    }
+
+    fn request_block(&mut self, hash: Hash, out: &mut Vec<Out>) {
+        if !self.blocks.contains_key(&hash) && self.requested.insert(hash) {
+            out.push(Out::Broadcast(Msg::BlockRequest { hash, from: self.id }));
+        }
+    }
+
+    fn retry_finalize(&mut self, out: &mut Vec<Out>) {
+        let pending = self.finalized_certs.values().rev().map(|c| c.block).find(|h| !self.finalized_set.contains(h));
+        if let Some(h) = pending {
+            self.finalize(h, out);
+        }
+    }
+
+    fn try_vote(&mut self, v: View, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        if self.view != v || !self.in_committee(v) {
+            return;
+        }
+        let candidates = self.proposals.get(&v).cloned().unwrap_or_default();
+        for h in candidates {
+            let header = self.blocks[&h].header.clone();
+            if !self.header_ok(&header) || !self.parent_ok(&header) {
+                continue;
+            }
+            let s = self.sent.entry(v).or_default();
+            let fresh = !s.notarize.contains(&h);
+            let allowed = match self.behavior {
+                Behavior::Equivocate => fresh,
+                _ => s.notarize.is_empty() && !s.nullify,
+            };
+            if allowed {
+                self.send_vote(VoteKind::Notarize, v, h, out, queue);
+            }
+        }
+    }
+
+    fn send_vote(&mut self, kind: VoteKind, v: View, block: Hash, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        if !self.in_committee(v) {
+            return;
+        }
+        let s = self.sent.entry(v).or_default();
+        match kind {
+            VoteKind::Notarize => s.notarize.push(block),
+            VoteKind::Nullify => {
+                if s.nullify {
+                    return;
+                }
+                s.nullify = true;
+            }
+            VoteKind::Finalize => s.finalize.push(block),
+        }
+        let sig = self.ident.key.sign(&vote_message(kind, v, &block));
+        let vote = Vote { kind, view: v, block, voter: self.id, sig };
+        out.push(Out::Broadcast(Msg::Vote(vote.clone())));
+        queue.push_back(Msg::Vote(vote));
+    }
+
+    // ---------------------------------------------------------------- votes & certs
+
+    fn on_vote(&mut self, vote: Vote, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        let Some(c) = self.committee(vote.view).cloned() else {
+            self.deferred.push(Msg::Vote(vote));
+            return;
+        };
+        let Some(idx) = c.index_of(vote.voter) else { return };
+        let entry = self.votes.entry((vote.view, vote.kind)).or_default().entry(vote.voter).or_default();
+        if entry.iter().any(|e| e.block == vote.block) {
+            return;
+        }
+        if !bls::verify(&c.members[idx].pk, &vote_message(vote.kind, vote.view, &vote.block), &vote.sig) {
+            return;
+        }
+        // Two signed votes for different blocks in one view: provable equivocation.
+        if vote.kind != VoteKind::Nullify {
+            if let Some(prev) = entry.first().cloned() {
+                let ev = Tx::Evidence(Evidence::DoubleVote(prev, vote.clone()));
+                if self.mempool_seen.insert(tx_hash(&ev)) {
+                    self.mempool.push_back(ev.clone());
+                    self.metrics.evidence_sent += 1;
+                    out.push(Out::Broadcast(Msg::Tx(ev)));
+                }
+            }
+        }
+        entry.push(vote.clone());
+        let (v, kind, block) = (vote.view, vote.kind, vote.block);
+        let backers: Vec<Vote> = self.votes[&(v, kind)]
+            .values()
+            .filter_map(|vs| vs.iter().find(|x| x.block == block).cloned())
+            .collect();
+        let weight: u64 = backers.iter().map(|x| c.weight_of(x.voter)).sum();
+        if weight < c.quorum() {
+            return;
+        }
+        let mut bits = vec![0u8; c.members.len().div_ceil(8)];
+        backers.iter().for_each(|x| bitmap_set(&mut bits, c.index_of(x.voter).unwrap()));
+        let sigs: Vec<[u8; 96]> = backers.iter().map(|x| x.sig).collect();
+        let Some(agg) = bls::aggregate(&sigs) else { return };
+        let cert = Cert { kind, view: v, block, signers: bits, agg };
+        self.apply_cert(cert, out, queue);
+    }
+
+    fn on_cert(&mut self, cert: Cert, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        let Some(c) = self.committee(cert.view).cloned() else {
+            self.deferred.push(Msg::Cert(cert));
+            return;
+        };
+        if self.relayed.contains(&(cert.view, cert.kind, cert.block)) {
+            return;
+        }
+        if c.bitmap_weight(&cert.signers) < c.quorum()
+            || !bls::verify_aggregate(&c.bitmap_pks(&cert.signers), &vote_message(cert.kind, cert.view, &cert.block), &cert.agg)
+        {
+            return;
+        }
+        self.apply_cert(cert, out, queue);
+    }
+
+    fn apply_cert(&mut self, cert: Cert, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        if !self.relayed.insert((cert.view, cert.kind, cert.block)) {
+            return;
+        }
+        // Forward once so nodes that missed votes catch up (Simplex relies on this).
+        out.push(Out::Broadcast(Msg::Cert(cert.clone())));
+        if cert.kind != VoteKind::Nullify {
+            self.request_block(cert.block, out);
+        }
+        let v = cert.view;
+        match cert.kind {
+            VoteKind::Notarize => {
+                if self.notarized.contains_key(&v) {
+                    return;
+                }
+                self.notarized_at.insert(cert.block, self.now_ms);
+                self.notarized.insert(v, (cert.block, cert.clone()));
+                if v >= self.view {
+                    let s = self.sent.entry(v).or_default();
+                    if !s.nullify && !s.finalize.contains(&cert.block) {
+                        self.send_vote(VoteKind::Finalize, v, cert.block, out, queue);
+                    }
+                    self.enter_view(v + 1, out);
+                    self.try_vote(v + 1, out, queue);
+                } else if self.behavior == Behavior::Equivocate {
+                    self.send_vote(VoteKind::Finalize, v, cert.block, out, queue);
+                }
+            }
+            VoteKind::Nullify => {
+                self.nullified.insert(v, cert);
+                self.metrics.nullified_views += 1;
+                if v >= self.view {
+                    self.enter_view(v + 1, out);
+                }
+                self.try_vote(self.view, out, queue);
+            }
+            VoteKind::Finalize => {
+                self.finalized_certs.entry(v).or_insert(cert.clone());
+                self.finalize(cert.block, out);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- finality
+
+    fn finalize(&mut self, head: Hash, out: &mut Vec<Out>) {
+        if self.finalized_set.contains(&head) {
+            return;
+        }
+        let last = self.chain.last().unwrap().1;
+        let mut path = Vec::new();
+        let mut cur = head;
+        while cur != last {
+            let Some(b) = self.blocks.get(&cur) else {
+                self.request_block(cur, out);
+                return;
+            };
+            if b.header.height <= self.finalized_height() {
+                // A conflicting branch reached finality: a safety violation (only possible
+                // when ≥ 1/3 of the weight equivocates). Record it for the attack reports.
+                self.metrics.ledger_events.push(format!("SAFETY VIOLATION: conflicting finalized block at height {}", b.header.height));
+                return;
+            }
+            path.push(cur);
+            cur = b.header.parent;
+        }
+        for h in path.into_iter().rev() {
+            let block = self.blocks[&h].clone();
+            let events = self.ledger.apply_block(&block);
+            let now = self.now_ms;
+            for tx in &block.txs {
+                let th = tx_hash(tx);
+                self.final_txs.insert(th);
+                if let Some(t0) = self.submitted.remove(&th) {
+                    self.metrics.tx_latency_ms.push(now.saturating_sub(t0));
+                }
+            }
+            self.mempool.retain(|t| !self.final_txs.contains(&tx_hash(t)));
+            self.metrics.blocks.push(BlockRecord {
+                view: block.header.view,
+                height: block.header.height,
+                proposer: block.header.proposer,
+                proposed_ms: block.header.time_ms,
+                notarized_ms: self.notarized_at.get(&h).copied().unwrap_or(now),
+                finalized_ms: now,
+                txs: block.txs.len(),
+            });
+            self.chain.push((block.header.view, h, block.header.height, block.header.time_ms));
+            self.finalized_set.insert(h);
+            self.after_events(events, out);
+        }
+        self.after_finality(out);
+    }
+
+    fn after_events(&mut self, events: Vec<LedgerEvent>, out: &mut Vec<Out>) {
+        for ev in events {
+            match &ev {
+                LedgerEvent::OrbitStarted { orbit, .. } => {
+                    let next = *orbit;
+                    self.sign_handoff(next - 1, out);
+                    self.draw_seats_for(next);
+                    self.submit_seals(next, out);
+                }
+                LedgerEvent::JobRouted { job, server, .. } if *server == self.id => self.serve_job(*job, out),
+                _ => {}
+            }
+            if !matches!(ev, LedgerEvent::TicketAccepted { .. }) {
+                self.metrics.ledger_events.push(format!("{ev:?}"));
+            }
+        }
+    }
+
+    fn after_finality(&mut self, out: &mut Vec<Out>) {
+        let deferred = std::mem::take(&mut self.deferred);
+        for m in deferred {
+            self.handle(m, out);
+        }
+        self.jury_checkpoints(out);
+    }
+
+    // ---------------------------------------------------------------- mempool
+
+    fn add_tx(&mut self, tx: Tx) {
+        let h = tx_hash(&tx);
+        if self.final_txs.contains(&h) || !self.mempool_seen.insert(h) {
+            return;
+        }
+        self.mempool.push_back(tx);
+    }
+
+    // ---------------------------------------------------------------- orbit duties
+
+    fn sign_handoff(&mut self, orbit: u64, out: &mut Vec<Out>) {
+        let (Some(cur), Some(next)) = (self.ledger.committee(orbit), self.ledger.committee(orbit + 1)) else { return };
+        if cur.index_of(self.id).is_none() {
+            return;
+        }
+        let ticket_root = self.ledger.ticket_roots.get(&orbit.saturating_sub(1)).copied().unwrap_or([0; 32]);
+        let digest = handoff_digest(orbit, &committee_root(&next.members), &ticket_root);
+        let vote = HandoffVote { orbit, digest, voter: self.id, sig: self.ident.key.sign(&digest) };
+        out.push(Out::Broadcast(Msg::Handoff(vote.clone())));
+        self.on_handoff(vote);
+    }
+
+    fn on_handoff(&mut self, h: HandoffVote) {
+        let (Some(cur), Some(next)) = (self.ledger.committee(h.orbit).cloned(), self.ledger.committee(h.orbit + 1).cloned()) else { return };
+        let ticket_root = self.ledger.ticket_roots.get(&h.orbit.saturating_sub(1)).copied().unwrap_or([0; 32]);
+        if h.digest != handoff_digest(h.orbit, &committee_root(&next.members), &ticket_root) || self.handoff_certs.contains_key(&h.orbit) {
+            return;
+        }
+        let Some(idx) = cur.index_of(h.voter) else { return };
+        if !bls::verify(&cur.members[idx].pk, &h.digest, &h.sig) {
+            return;
+        }
+        let votes = self.handoff_votes.entry(h.orbit).or_default();
+        votes.insert(h.voter, h.clone());
+        let weight: u64 = votes.keys().map(|v| cur.weight_of(*v)).sum();
+        if weight >= cur.quorum() {
+            let mut bits = vec![0u8; cur.members.len().div_ceil(8)];
+            votes.keys().for_each(|v| bitmap_set(&mut bits, cur.index_of(*v).unwrap()));
+            let sigs: Vec<[u8; 96]> = votes.values().map(|v| v.sig).collect();
+            if let Some(agg) = bls::aggregate(&sigs) {
+                self.handoff_certs.insert(h.orbit, HandoffCert { orbit: h.orbit, next: next.members.clone(), ticket_root, signers: bits, agg });
+            }
+        }
+    }
+
+    fn draw_seats_for(&mut self, orbit: u64) {
+        if !self.sealed_orbits.insert(orbit) {
+            return;
+        }
+        let (Some(c), Some(beacon)) = (self.ledger.committee(orbit).cloned(), self.ledger.beacon(orbit)) else { return };
+        let w = c.weight_of(self.id);
+        if w == 0 {
+            return;
+        }
+        let per = self.params.checkpoints_per_orbit();
+        for cp in orbit * per..(orbit + 1) * per {
+            if let Some((seal, secret)) = jury::draw_seat(&self.ident, &self.params, &beacon, orbit, cp, w, c.total) {
+                self.pending_seals.push(seal);
+                self.seats.insert(cp, secret);
+            }
+        }
+    }
+
+    fn submit_seals(&mut self, _orbit: u64, out: &mut Vec<Out>) {
+        let seals = std::mem::take(&mut self.pending_seals);
+        for seal in seals {
+            let tx = Tx::Seal(seal);
+            self.add_tx(tx.clone());
+            out.push(Out::Broadcast(Msg::Tx(tx)));
+        }
+    }
+
+    fn serve_job(&mut self, job_id: Hash, out: &mut Vec<Out>) {
+        if !self.served_jobs.insert(job_id) {
+            return;
+        }
+        let Some(job) = self.ledger.jobs.get(&job_id).cloned() else { return };
+        if job.status != JobStatus::Routed(self.id) {
+            return;
+        }
+        let p = self.params.slice;
+        let b = sample_matrix(p.n, job.input_seed);
+        let a = model_weights(job.model, &p);
+        let beacon = self.ledger.beacon(self.ledger.known_orbit).unwrap_or([0; 32]);
+        let mj = MinerJob::new(p, beacon, self.ident.miner_id, a, b);
+        if mj.tree_b.root() != job.input_root {
+            return; // input doesn't match its commitment: can't serve, the fee will refund
+        }
+        let ticket = mj.ticket(0, 0, 0).to_bytes();
+        let output_root = hash_of("pulsar v0 job output", &[&job_id, &mj.seed]);
+        let sig = self.ident.key.sign(&job_result_message(&job_id, self.id, &output_root));
+        let tx = Tx::JobResult { job: job_id, server: self.id, output_root, ticket, sig };
+        self.add_tx(tx.clone());
+        out.push(Out::Broadcast(Msg::Tx(tx)));
+    }
+
+    // ---------------------------------------------------------------- dark jury
+
+    /// The block a checkpoint seals: the highest finalized block with view below the
+    /// checkpoint's end. Known once finality passes that view.
+    fn checkpoint_block(&self, cp: u64) -> Option<(View, Hash, u64)> {
+        let end = (cp + 1) * self.params.checkpoint_views;
+        if self.finalized_view() < end {
+            return None;
+        }
+        self.chain.iter().rev().find(|c| c.0 < end).map(|c| (c.0, c.1, c.3))
+    }
+
+    fn jury_checkpoints(&mut self, out: &mut Vec<Out>) {
+        while let Some((view, block, proposed)) = self.checkpoint_block(self.next_checkpoint) {
+            let cp = self.next_checkpoint;
+            self.metrics.checkpoints.push(CheckpointRecord { checkpoint: cp, block_view: view, block_proposed_ms: proposed, spin_final_ms: self.now_ms, dark_final_ms: None });
+            if let Some(seat) = self.seats.remove(&cp) {
+                let mut votes = vec![jury::vote(&seat, &block)];
+                if self.behavior == Behavior::JurorDoubleVote {
+                    votes.push(jury::vote(&seat, &hash_of("fake checkpoint block", &[&block])));
+                }
+                for v in votes {
+                    out.push(Out::Broadcast(Msg::Jury(v.clone())));
+                    self.on_jury(v, out);
+                }
+            }
+            self.next_checkpoint += 1;
+        }
+    }
+
+    fn on_jury(&mut self, v: JuryVote, out: &mut Vec<Out>) {
+        let Some(seal) = self.ledger.seals.get(&v.nullifier).cloned() else {
+            // The seal may still be on its way to finality; give up on long-past checkpoints.
+            if v.checkpoint + 20 >= self.next_checkpoint {
+                self.deferred.push(Msg::Jury(v));
+            }
+            return;
+        };
+        let Some(seats) = jury::verify_vote(&v, &seal, &self.params) else { return };
+        let seen = self.jury_seen.entry(v.checkpoint).or_default();
+        if let Some(prev) = seen.get(&v.nullifier) {
+            if prev.block != v.block {
+                // One seat, two blocks: the two points unmask the juror on chain.
+                let ev = Tx::Evidence(Evidence::JurorDoubleVote(prev.clone(), v.clone()));
+                if self.mempool_seen.insert(tx_hash(&ev)) {
+                    self.mempool.push_back(ev.clone());
+                    self.metrics.evidence_sent += 1;
+                    out.push(Out::Broadcast(Msg::Tx(ev)));
+                }
+            }
+            return;
+        }
+        seen.insert(v.nullifier, v.clone());
+        let tally = self.jury_tally.entry((v.checkpoint, v.block)).or_default();
+        *tally += seats;
+        if *tally >= jury::quorum(&self.params) && !self.dark_final.contains_key(&v.checkpoint) {
+            self.dark_final.insert(v.checkpoint, v.block);
+            let now = self.now_ms;
+            if let Some(rec) = self.metrics.checkpoints.iter_mut().find(|r| r.checkpoint == v.checkpoint) {
+                rec.dark_final_ms = Some(now);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- mining & light-client views
+
+    /// What a miner needs right now: (orbit, beacon, target, miner id).
+    pub fn mining_context(&self) -> Option<(u64, Hash, u64, Hash)> {
+        let o = self.params.orbit_of(self.view.max(1));
+        Some((o, self.ledger.beacon(o)?, *self.ledger.targets.get(&o)?, self.ident.miner_id))
+    }
+
+    pub fn block(&self, h: &Hash) -> Option<&Block> {
+        self.blocks.get(h)
+    }
+}
