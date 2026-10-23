@@ -1,0 +1,488 @@
+<meta charset="utf-8">
+<title>Pulsar Whitepaper</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=STIX+Two+Text:ital,wght@0,400;0,500;0,600;0,700;1,400;1,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a typeset research paper. One 68ch column, booktabs tables, figures that may run wider. */
+:root{
+  --paper:#FBFBF9; --ink:#1A1D24; --muted:#5B6170; --rule:#D9DBD6; --soft:#F0F1EC;
+  --accent:#3B4FA3;
+  --m:#1F5B3D; --s:#3B4FA3; --t:#6B6F78; --c:#9A5A00; --d:#6A3E8C;
+  --serif:"STIX Two Text","Times New Roman",Georgia,serif;
+  --sans:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --paper:#15171C; --ink:#E6E7EA; --muted:#A1A6B2; --rule:#33363F; --soft:#1D2027; --accent:#9FB0F2;
+  --m:#7FCB9E; --s:#9FB0F2; --t:#A1A6B2; --c:#E8B15E; --d:#C9A2EA; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --paper:#15171C; --ink:#E6E7EA; --muted:#A1A6B2; --rule:#33363F; --soft:#1D2027; --accent:#9FB0F2;
+  --m:#7FCB9E; --s:#9FB0F2; --t:#A1A6B2; --c:#E8B15E; --d:#C9A2EA; color-scheme:dark }
+html{-webkit-text-size-adjust:100%}
+body{background:var(--paper);color:var(--ink);font-family:var(--serif);font-size:1.075rem;line-height:1.62}
+*{box-sizing:border-box}
+.paper{max-width:44rem;margin:0 auto;padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px));padding-block:56px 80px}
+.wide{margin-inline:-6rem}
+@media (max-width:1000px){.wide{margin-inline:0}}
+h1{font-size:2.05rem;line-height:1.15;font-weight:600;text-wrap:balance;margin:0 0 .4em}
+.sub{font-family:var(--sans);font-size:.9rem;color:var(--muted);margin:0}
+h2{font-size:1.3rem;font-weight:600;margin:2.4em 0 .6em;text-wrap:balance}
+h3{font-size:1.06rem;font-weight:600;font-style:italic;margin:1.6em 0 .4em}
+p{margin:.75em 0}
+a{color:var(--accent);text-underline-offset:2px}
+.abstract{border-top:1.5px solid var(--ink);border-bottom:1px solid var(--rule);padding:14px 0 6px;margin:28px 0 22px}
+.abstract .h{font-family:var(--sans);font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.legend{font-family:var(--sans);font-size:.82rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0 18px}
+.lab{display:inline-block;font-family:var(--sans);font-size:.66rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;border:1px solid currentColor;border-radius:3px;padding:0 4px;line-height:1.45;vertical-align:.12em;white-space:nowrap}
+.lab.m{color:var(--m)} .lab.s{color:var(--s)} .lab.t{color:var(--t);border-style:dashed} .lab.c{color:var(--c)} .lab.d{color:var(--d)}
+.toc{font-family:var(--sans);font-size:.88rem;columns:2;column-gap:28px;margin:10px 0 0;padding:0;list-style:none}
+.toc li{margin:2px 0}
+.toc a{text-decoration:none;color:var(--ink)}
+.box{background:var(--soft);border-radius:4px;padding:12px 16px;margin:16px 0}
+.box .h{font-family:var(--sans);font-weight:600;font-size:.86rem;margin-bottom:2px}
+.thm{margin:16px 0;padding-left:14px;border-left:2px solid var(--rule)}
+.thm .h{font-weight:600}
+.proof{font-size:.98rem;color:var(--ink)}
+.proof::before{content:"Proof. ";font-style:italic}
+.proof::after{content:" ∎"}
+.tbl{overflow-x:auto;margin:18px 0}
+table{border-collapse:collapse;width:100%;font-family:var(--sans);font-size:.84rem;line-height:1.4;font-variant-numeric:tabular-nums}
+caption{caption-side:top;text-align:left;font-family:var(--serif);font-size:.95rem;margin-bottom:6px;color:var(--ink)}
+caption b{font-weight:600}
+thead th{border-top:1.5px solid var(--ink);border-bottom:1px solid var(--ink);font-weight:600;text-align:left;padding:6px 8px 5px 0;vertical-align:bottom}
+tbody td{padding:4px 8px 4px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+tbody tr:last-child td{border-bottom:1.5px solid var(--ink)}
+td.n,th.n{text-align:right;white-space:nowrap}
+figure{margin:24px 0}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:.93rem;margin-top:8px}
+figcaption b{font-weight:600}
+svg text{font-family:var(--sans);fill:var(--muted);font-size:11px}
+svg text.halo{paint-order:stroke;stroke:var(--paper);stroke-width:5px;stroke-linejoin:round}
+svg .ink{fill:var(--ink)} svg .acc{fill:var(--accent)}
+svg .grid{stroke:var(--rule);stroke-width:1}
+code,.mono{font-family:var(--mono);font-size:.86em}
+ol.refs{font-size:.92rem;padding-left:1.6em}
+ol.refs li{margin:.35em 0}
+.eq{overflow-x:auto;margin:12px 0}
+math{font-size:1.05em}
+math[display="block"]{margin:.6em 0}
+hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
+@media (max-width:620px){.toc{columns:1} h1{font-size:1.65rem}}
+</style>
+
+<article class="paper">
+<p class="sub">Research draft · {{meta.date}} · results from commit <span class="mono">{{meta.commit}}</span></p>
+<h1>Pulsar: sub-second finality secured by useful matrix work</h1>
+<p class="sub">A research prototype and its evaluation. No token, network or funds exist.</p>
+
+<section class="abstract">
+<div class="h">Abstract</div>
+<p>Proof-of-useful-work (PoUW) chains such as Pearl replace hash puzzles with matrix multiplication but inherit Nakamoto consensus: minutes-long blocks, expensive verification, and no enforcement that the work is useful. We present Pulsar, a design that separates a slow clock, on which GPU work earns non-transferable, vesting voting power ("gravity"), from a fast clock, on which a gravity-weighted committee finalizes blocks with a Simplex-style BFT protocol. Around this core we add four mechanisms:</p>
+<ul>
+<li><b>Slice tickets:</b> per-chunk lottery tickets checkable without a SNARK.</li>
+<li><b>A dark jury:</b> a secret, gravity-weighted, single-use jury whose double votes unmask the voter through a rate-limiting-nullifier construction on Pedersen-committed lines.</li>
+<li><b>Routed demand:</b> paid jobs assigned by a beacon, which bounds the profit of self-dealing.</li>
+<li><b>Starlight:</b> a light client that follows committee handoffs and samples historical work.</li>
+</ul>
+<p>We implement the design end to end in Rust and Metal and evaluate it on an Apple M3.</p>
+<ul>
+<li><b>Tickets:</b> a ticket verifies in {{bench.verify_design_p50}} µs (p50) from {{bench.verify_design_bytes}} bytes <span class="lab m">measured</span>.</li>
+<li><b>Mining overhead:</b> mining adds {{m0.overhead_min}}–{{m0.overhead_max}}% to a plain GEMM <span class="lab m">measured</span>.</li>
+<li><b>Finality:</b> a seven-process devnet with emulated inter-region latency finalizes at {{dev7.fin_p50}} ms p50 <span class="lab m">measured</span>.</li>
+<li><b>Safety:</b> no attack below one third of gravity broke consensus safety in our simulations, and equivocators were always slashed <span class="lab s">simulated</span>.</li>
+</ul>
+<p>Our hardness attacks broke four naive variants of the puzzle and led to the final layout, against which the cheapest attack we found costs {{m0.cheapest_final}}× the honest work <span class="lab m">measured</span>. The security of the whole design still rests on an unproven hardness assumption for slice tickets <span class="lab c">conjecture</span>.</p>
+</section>
+
+<div class="legend">Every claim carries a label:
+<span><span class="lab m">measured</span> real processes on our machine</span>
+<span><span class="lab s">simulated</span> real code in virtual time, or a network model</span>
+<span><span class="lab t">target</span> design goal</span>
+<span><span class="lab c">conjecture</span> believed, unproven</span>
+<span><span class="lab d">derived</span> follows from a stated derivation</span></div>
+
+<ol class="toc">
+<li><a href="#intro">1 Introduction</a></li><li><a href="#related">2 Related work</a></li><li><a href="#model">3 Model and assumptions</a></li>
+<li><a href="#slices">4 Slice tickets</a></li><li><a href="#clocks">5 Two clocks and gravity</a></li><li><a href="#spin">6 Spin consensus</a></li>
+<li><a href="#jury">7 Dark jury</a></li><li><a href="#demand">8 Routed demand</a></li><li><a href="#light">9 Starlight light client</a></li>
+<li><a href="#impl">10 Implementation</a></li><li><a href="#eval">11 Evaluation</a></li><li><a href="#limits">12 Limitations</a></li><li><a href="#refs">References</a></li>
+</ol>
+
+<h2 id="intro">1 Introduction</h2>
+<p>Bitcoin-style proof of work secures a ledger by making block production expensive. The expense is wasted computation. Proof-of-useful-work (PoUW) replaces the hash puzzle with work someone wants. cuPOW [1] does this for matrix multiplication with a <math><mn>1</mn><mo>+</mo><mi>o</mi><mo>(</mo><mn>1</mn><mo>)</mo></math> overhead, and Pearl [2, 3] deploys it. Three problems remain:</p>
+<ul>
+<li><b>Latency.</b> Pearl runs Nakamoto consensus with a 194 s block target. Shortening the interval runs into the fork wall, because any delay between finding a solution and everyone verifying it turns into forks. Useful work makes that delay longer.</li>
+<li><b>Verification cost.</b> Pearl's tickets span the full inner dimension of a product. Checking one means opening long input strips, so Pearl wraps the check in a ~60 KB proof [3].</li>
+<li><b>Usefulness.</b> Miners choose their inputs, so random matrices mine as well as real workloads. An empirical study estimated hundreds of thousands of GPU-equivalents doing no useful work [4]. Demirel shows that on-chain receipts cannot certify that demand is exogenous when identities are free [7].</li>
+</ul>
+<p>Pulsar takes the work off the critical path. GPUs mine on a slow clock (an orbit, one hour in the design <span class="lab t">target</span>, 150 views in our devnet). Tickets earn <em>gravity</em>, which is unvested reward that serves as voting power. A committee weighted by gravity finalizes blocks on a fast clock (the spin) in three network hops. Our contributions:</p>
+<ol>
+<li><b>Slice tickets</b> (§4): a per-chunk variant of cuPOW whose 33.5 KB tickets verify on one laptop CPU core in {{bench.verify_design_p50}} µs (median) with no proof system <span class="lab m">measured</span>. We ran systematic hardness attacks that broke four naive variants and fixed the layout <span class="lab m">measured</span>.</li>
+<li><b>Gravity</b> (§5): voting power that is earned by work, cannot be transferred, and vests linearly. We derive the cheapest rental attack against it <span class="lab d">derived</span>.</li>
+<li><b>Dark jury</b> (§7): a secret, gravity-weighted, single-use jury. One vote reveals one point on a committed line, and two votes reveal the voter's identity secret, so anonymous votes are accountable <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
+<li><b>Routed demand</b> (§8): paid jobs are routed by a beacon that is fixed after posting. The expected profit of self-dealing is negative whenever the useful-work bonus satisfies a simple bound <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
+<li><b>Starlight</b> (§9): a light client that follows committee handoffs with registry-pinned keys and samples historical tickets, so a history forged with old committee keys still needs real GPU work <span class="lab m">measured</span>.</li>
+<li>An open, end-to-end implementation and evaluation (§10–11), with every stub disclosed.</li>
+</ol>
+<p>We do not claim a hardness proof, production readiness, or that useful work is economically sound. To our knowledge, based on our literature survey, no prior design combines these mechanisms. Each one has close relatives, discussed next.</p>
+
+<h2 id="related">2 Related work</h2>
+<p><b>Useful work.</b>
+<ul>
+<li><b>Matrix-multiplication PoW:</b> cuPOW [1] conjectures that noisy multiplication cannot be shortcut. Pearl [2, 3] deploys a variant with full-depth tiles, XOR-folded transcripts and a Plonky2 certificate.</li>
+<li><b>Critiques:</b> Basu [4] measured the usefulness gap. The SoK [6] catalogues failure modes across more than 50 designs.</li>
+<li><b>Economics:</b> Pass [5] analyses the economics of duplex mining. Bar-On et al. [29] study miners with external utilities. Demirel [7] proves the limits of demand-weighted consensus.</li>
+<li><b>Other constructions:</b> Ofelimos [8] gives a provably secure local-search PoUW. Proof of Necessary Work [9] makes miners produce the chain's own succinct proofs and derives the work wasted per attempt.</li>
+</ul></p>
+<p><b>Fast consensus.</b>
+<ul>
+<li><b>Spin:</b> Simplex [10] gives two-hop blocks and three-hop finality in partial synchrony with <math><mi>f</mi><mo>&lt;</mo><mi>n</mi><mo>/</mo><mn>3</mn></math>. Our spin follows it, implemented as in Commonware [30].</li>
+<li><b>Uncertified DAGs:</b> Mysticeti [11] reaches 0.5 s WAN commit.</li>
+<li><b>Proof-of-work fast paths:</b> Hybrid Consensus [12], Solida [13] and FruitChains [14] elect committees or fairness from PoW. Prism [15] deconstructs PoW for throughput and latency.</li>
+</ul></p>
+<p><b>Secret committees and accountability.</b>
+<ul>
+<li><b>Secret selection:</b> Algorand [16] selects player-replaceable committees by VRF. Crypsinous [17] hides stake. YOSO [18] formalizes roles that speak once.</li>
+<li><b>Network deanonymization:</b> Kohlweiss et al. [19] show that network timing can deanonymize "anonymous" proof-of-stake participants. Dandelion [20] proposes stem-and-fluff relaying.</li>
+<li><b>Unmasking:</b> rate-limiting nullifiers (RLN) [21] reveal the secret of anyone who signals twice in an epoch. We use the same algebra on Pedersen-committed lines.</li>
+</ul></p>
+<p><b>Light clients.</b> FlyClient [22] samples proof-of-work headers. Plumo [23] compresses BFT committee handoffs with SNARKs. Tendermint-style light clients skip ahead once enough of a trusted committee's weight has signed.</p>
+<p><b>Verifiable inference.</b> TOPLOC [24] and Verde [25] check model execution. TEE.fail [26] shows why trusted hardware is weak when the prover owns it. Thaler's sum-check for matrix multiplication [27] bounds what succinct proofs of matmul cost.</p>
+
+<h2 id="model">3 Model and assumptions</h2>
+<p><b>Participants.</b>
+<ul>
+<li><b>Miners</b> run GPUs and submit tickets.</li>
+<li><b>Validators</b> hold gravity and vote. In the MVP each validator also mines.</li>
+<li><b>Jurors</b> are validators drawn in secret per checkpoint.</li>
+<li><b>Light clients</b> follow handoffs.</li>
+<li><b>Users</b> transfer funds and post jobs.</li>
+</ul></p>
+<p><b>Network.</b> Partial synchrony: after an unknown global stabilization time, honest messages arrive within <math><mi>Δ</mi></math>. Before it, the adversary may delay messages arbitrarily.</p>
+<p><b>Adversary.</b> It controls validators holding a fraction <math><mi>α</mi></math> of gravity and, in the network-adversary experiments, the timing of honest messages. Static corruption is assumed for the visible committee. The dark jury targets adaptive corruption of known committee members.</p>
+<p><b>Assumptions.</b></p>
+<ul>
+<li>(A1) BLS signatures over BLS12-381 are unforgeable, and every key in a committee has a proof of possession. The MVP fixes keys at genesis.</li>
+<li>(A2) Discrete logarithms are hard in the Ristretto group, so Pedersen commitments are binding.</li>
+<li>(A3) BLAKE3 behaves as a random oracle where used for seeds, lotteries and nullifiers.</li>
+<li>(A4) Slice-ticket hardness (Conjecture 1, §4.3) <span class="lab c">conjecture</span>.</li>
+<li>(A5) Seal proofs are sound and zero-knowledge. In the MVP a trusted attester replaces them (§10).</li>
+</ul>
+
+<h2 id="slices">4 Slice tickets</h2>
+<h3>4.1 Construction</h3>
+<p><b>Setup.</b> Let <math><mi>A</mi><mo>,</mo><mi>B</mi><mo>∈</mo><msup><mrow><mo>[</mo><mo>−</mo><mn>64</mn><mo>,</mo><mn>63</mn><mo>]</mo></mrow><mrow><mi>n</mi><mo>×</mo><mi>n</mi></mrow></msup></math> be a miner's inputs, committed by Merkle roots over <math><mi>t</mi><mo>×</mo><mi>r</mi></math> blocks of <math><mi>A</mi></math> and <math><mi>r</mi><mo>×</mo><mi>t</mi></math> blocks of <math><mi>B</mi></math>.</p>
+<p><b>Seed.</b> The seed is <math><mi>σ</mi><mo>=</mo><mi>H</mi><mo>(</mo><mtext>beacon</mtext><mo>,</mo><mtext>miner</mtext><mo>,</mo><msub><mtext>root</mtext><mi>A</mi></msub><mo>,</mo><msub><mtext>root</mtext><mi>B</mi></msub><mo>)</mo></math>. It is tied to the orbit's beacon, not to a block, so a new block never resets work in progress.</p>
+<p><b>Noise.</b> From <math><mi>σ</mi></math> we derive low-rank noise <math><mi>E</mi><mo>=</mo><msub><mi>E</mi><mi>L</mi></msub><msub><mi>E</mi><mi>R</mi></msub></math> and <math><mi>F</mi><mo>=</mo><msub><mi>F</mi><mi>L</mi></msub><msub><mi>F</mi><mi>R</mi></msub></math> of rank <math><mi>s</mi></math>.</p>
+<ul>
+<li>The outer factors <math><msub><mi>E</mi><mi>L</mi></msub></math> (<math><mi>n</mi><mo>×</mo><mi>s</mi></math>) and <math><msub><mi>F</mi><mi>R</mi></msub></math> (<math><mi>s</mi><mo>×</mo><mi>n</mi></math>) are dense, with entries in <math><mo>[</mo><mo>−</mo><mn>32</mn><mo>,</mo><mn>31</mn><mo>]</mo></math>.</li>
+<li>The inner factors are sparse: every column of <math><msub><mi>E</mi><mi>R</mi></msub></math> and every row of <math><msub><mi>F</mi><mi>L</mi></msub></math> holds one <math><mo>+</mo><mn>1</mn></math> and one <math><mo>−</mo><mn>1</mn></math>.</li>
+<li>Noise entries therefore lie in <math><mo>[</mo><mo>−</mo><mn>63</mn><mo>,</mo><mn>63</mn><mo>]</mo></math>, and <math><mi>A</mi><mo>′</mo><mo>=</mo><mi>A</mi><mo>+</mo><mi>E</mi></math> fits in a signed byte.</li>
+</ul>
+<p><b>PermPath layout.</b> In the final layout, chunk <math><mi>ℓ</mi></math> draws a permutation <math><mi>π</mi></math> of <math><mo>[</mo><mi>s</mi><mo>]</mo></math> and sets column <math><mi>c</mi></math> of <math><msub><mi>E</mi><mi>R</mi></msub></math> to <math><msub><mi>e</mi><mrow><mi>π</mi><mo>(</mo><mi>c</mi><mo>)</mo></mrow></msub><mo>−</mo><msub><mi>e</mi><mrow><mi>π</mi><mo>(</mo><mi>c</mi><mo>+</mo><mn>1</mn><mo>)</mo></mrow></msub></math> for <math><mi>c</mi><mo>&lt;</mo><mi>r</mi></math>, with <math><mi>s</mi><mo>=</mo><mi>r</mi><mo>+</mo><mn>1</mn></math>. This is a path incidence matrix, so the chunk's noise has full rank <math><mi>r</mi></math>. <math><msub><mi>F</mi><mi>L</mi></msub></math> is laid out the same way.</p>
+<p><b>Slice.</b> A slice is one <math><mi>t</mi><mo>×</mo><mi>t</mi></math> output block over one <math><mi>r</mi></math>-wide chunk:</p>
+<div class="eq"><math display="block"><msub><mi>P</mi><mrow><mi>i</mi><mi>j</mi><mi>ℓ</mi></mrow></msub><mo>=</mo><msub><mrow><mo>(</mo><mi>A</mi><mo>+</mo><mi>E</mi><mo>)</mo></mrow><mrow><mi>i</mi><mi>ℓ</mi></mrow></msub><mo>·</mo><msub><mrow><mo>(</mo><mi>B</mi><mo>+</mo><mi>F</mi><mo>)</mo></mrow><mrow><mi>ℓ</mi><mi>j</mi></mrow></msub><mo>,</mo><mspace width="1em"/><mtext>cost </mtext><msup><mi>t</mi><mn>2</mn></msup><mi>r</mi><mtext> multiply-adds.</mtext></math></div>
+<p><b>Fold and ticket.</b> The fold scrambles every entry before summing, in two 32-bit lanes:</p>
+<div class="eq"><math display="block"><mi>φ</mi><mo>(</mo><mi>P</mi><mo>)</mo><mo>=</mo><mrow><mo>(</mo><munder><mo>∑</mo><mi>v</mi></munder><mtext>fmix32</mtext><mo>(</mo><mi>v</mi><mo>⊕</mo><msub><mi>k</mi><mi>a</mi></msub><mo>)</mo><mo>,</mo><munder><mo>∑</mo><mi>v</mi></munder><mtext>fmix32</mtext><mo>(</mo><mi>v</mi><mo>⊕</mo><msub><mi>k</mi><mi>b</mi></msub><mo>)</mo><mo>)</mo></mrow><mspace width="1em"/><mo>(</mo><mtext>mod </mtext><msup><mn>2</mn><mn>32</mn></msup><mo>)</mo><mo>,</mo></math></div>
+<p>The ticket hash is <math><mi>h</mi><mo>=</mo><mtext>BLAKE3</mtext><mo>(</mo><mi>σ</mi><mo>‖</mo><mi>i</mi><mo>‖</mo><mi>j</mi><mo>‖</mo><mi>ℓ</mi><mo>‖</mo><mi>φ</mi><mo>)</mo></math>, a single 52-byte compression. A ticket wins when the first 64 bits of <math><mi>h</mi></math> fall below the target. The design point is <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>, <math><mi>t</mi><mo>=</mo><mn>64</mn></math>, <math><mi>r</mi><mo>=</mo><mn>256</mn></math>, <math><mi>s</mi><mo>=</mo><mn>257</mn></math>.</p>
+
+<h3>4.2 Verification</h3>
+<p>A ticket carries:</p>
+<ul>
+<li>the beacon, miner, roots and indices;</li>
+<li>the raw blocks <math><msub><mi>A</mi><mrow><mi>i</mi><mi>ℓ</mi></mrow></msub></math> and <math><msub><mi>B</mi><mrow><mi>ℓ</mi><mi>j</mi></mrow></msub></math>;</li>
+<li>two Merkle paths of exact depth.</li>
+</ul>
+<p>The verifier then:</p>
+<ol>
+<li>rejects inputs outside <math><mo>[</mo><mo>−</mo><mn>64</mn><mo>,</mo><mn>63</mn><mo>]</mo></math>;</li>
+<li>checks both openings;</li>
+<li>regenerates only the noise rows and columns the blocks touch;</li>
+<li>recomputes one slice, folds it and checks the hash.</li>
+</ol>
+<p>Measured on one M3 core <span class="lab m">measured</span>:</p>
+<ul>
+<li>design parameters: {{bench.verify_design_bytes}} B per ticket, p50 {{bench.verify_design_p50}} µs, p99 {{bench.verify_design_p99}} µs;</li>
+<li>devnet parameters (<math><mi>n</mi><mo>=</mo><mn>512</mn></math>): {{bench.verify_devnet_bytes}} B, p50 {{bench.verify_devnet_p50}} µs.</li>
+</ul>
+<p>The target was about 1 ms and about 32 KB <span class="lab t">target</span>.</p>
+
+<h3>4.3 Hardness</h3>
+<div class="thm"><span class="h">Conjecture 1 (slice hardness).</span> Under the final layout (dense outer factors, PermPath inner factors, <math><mi>s</mi><mo>≥</mo><mi>r</mi><mo>+</mo><mn>1</mn></math>, a nonlinear per-entry fold), no algorithm produces winning tickets at an amortized cost below <math><mo>(</mo><mn>1</mn><mo>−</mo><mi>o</mi><mo>(</mo><mn>1</mn><mo>)</mo><mo>)</mo><msup><mi>t</mi><mn>2</mn></msup><mi>r</mi></math> multiply-adds per slice, except through generic fast-multiplication speedups that apply equally to honest mining. <span class="lab c">conjecture</span></div>
+<p>The conjecture is in the spirit of cuPOW's Assumption 6.4 [1]. We cannot prove it. Instead we attacked it (Table 1). Every attack recomputes the same slices an honest miner would, checked for exact equality, and is timed on the same BLAS engine.</p>
+<div class="tbl">{{table:m0_attacks}}</div>
+<p>The breaks yield four design rules <span class="lab d">derived</span>:</p>
+<ol>
+<li><b>The fold must be nonlinear in every entry.</b> A linear sketch factors as <math><mo>(</mo><msup><mn>1</mn><mi>⊤</mi></msup><mi>A</mi><mo>′</mo><mo>)</mo><mo>(</mo><mi>B</mi><mo>′</mo><mn>1</mn><mo>)</mo></math>.</li>
+<li><b>The noise rank must reach the chunk depth.</b> With <math><mi>A</mi><mo>=</mo><mn>0</mn></math>, a slice equals <math><msub><mi>E</mi><mi>L</mi></msub><mo>[</mo><mi>i</mi><mo>,</mo><mi>U</mi><mo>]</mo><mo>·</mo><mo>(</mo><msub><mi>D</mi><mi>U</mi></msub><msub><mi>B</mi><mrow><mo>′</mo></mrow></msub><mo>)</mo></math>, where <math><mi>U</mi></math> is the set of noise rows touched. It costs <math><msup><mi>t</mi><mn>2</mn></msup><mo>|</mo><mi>U</mi><mo>|</mo></math>, so <math><mo>|</mo><mi>U</mi><mo>|</mo><mo>≥</mo><mi>r</mi></math> is needed.</li>
+<li><b>Sparse placement must be structured.</b> Independent random <math><mo>±</mo><mn>1</mn></math> placement touches only about <math><mi>s</mi><mo>(</mo><mn>1</mn><mo>−</mo><msup><mi>e</mi><mrow><mo>−</mo><mn>2</mn><mi>r</mi><mo>/</mo><mi>s</mi></mrow></msup><mo>)</mo></math> rows.</li>
+<li><b>Outer factors must be dense.</b> A sparse outer factor reduces every slice to column differences.</li>
+</ol>
+<p>These statements apply to our reimplementation. We did not test Pearl's code and make no claim about it.</p>
+
+<h3>4.4 Mining on a GPU</h3>
+<p>The Metal miner runs everything on the GPU:</p>
+<ul>
+<li>it computes each 64×64 block chunk by chunk with float32 simdgroup matrices, exact because partial sums stay below <math><msup><mn>2</mn><mn>23</mn></msup></math>;</li>
+<li>it folds and hashes each slice;</li>
+<li>it optionally keeps exact int32 totals so the useful product comes out, then removes the noise.</li>
+</ul>
+<p>On the 10-core M3 GPU (Table 2) <span class="lab m">measured</span>:</p>
+<ul>
+<li>tickets cost {{m0.overhead_min}}–{{m0.overhead_max}}% over our own plain GEMM kernel;</li>
+<li>recovering the useful product <math><mi>A</mi><mi>B</mi></math> exactly costs {{m0.useful_min}}–{{m0.useful_max}}% in total, falling as <math><mn>2</mn><mi>s</mi><mo>/</mo><mi>n</mi></math>.</li>
+</ul>
+<p>A pure miner that keeps no useful output skips that noise removal. This is the usefulness gap in numbers.</p>
+<div class="tbl">{{table:m0_gpu}}</div>
+
+<h2 id="clocks">5 Two clocks and gravity</h2>
+<p><b>Orbits.</b> Views are grouped into orbits. When the first finalized block of orbit <math><mi>k</mi></math> is applied, every node computes three things from the state before that block:</p>
+<ul>
+<li>the beacon for orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>;</li>
+<li>the committee for orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>, which is every validator with positive gravity, weighted by it;</li>
+<li>the ticket target, by a ±2× controller toward a set number of tickets per orbit.</li>
+</ul>
+<p>Tickets mined in orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math> therefore decide who votes in orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>, and everything is deterministic given the finalized chain.</p>
+<p><b>Gravity.</b> Each accepted ticket grants reward <math><mi>R</mi></math>, vesting linearly over <math><mi>V</mi></math> blocks. A validator's gravity is its unvested total:</p>
+<div class="eq"><math display="block"><msub><mi>G</mi><mi>v</mi></msub><mo>(</mo><mi>h</mi><mo>)</mo><mo>=</mo><munder><mo>∑</mo><mrow><mi>g</mi><mo>∈</mo><msub><mtext>grants</mtext><mi>v</mi></msub></mrow></munder><msub><mi>a</mi><mi>g</mi></msub><mo>·</mo><mo>max</mo><mrow><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>−</mo><mfrac><mrow><mi>h</mi><mo>−</mo><msub><mi>h</mi><mi>g</mi></msub></mrow><mi>V</mi></mfrac><mo>)</mo></mrow><mo>.</mo></math></div>
+<p>Gravity cannot be transferred, so it cannot be bought on a market. It is burned in full on proven equivocation. Because the jury lottery and job routing also draw on gravity, one vesting window protects every layer.</p>
+<div class="thm"><span class="h">Proposition 1 (cheapest rental attack).</span> Assume linear vesting over <math><mi>V</mi></math> days, constant issuance, and an attacker that adds <math><mi>X</mi></math> times the honest network's compute (daily spend <math><mi>S</mi></math>) for the last <math><mi>d</mi><mo>=</mo><mi>u</mi><mi>V</mi></math> days. The attacker's share of gravity is then <math><mi>a</mi><mo>(</mo><mn>2</mn><mi>u</mi><mo>−</mo><msup><mi>u</mi><mn>2</mn></msup><mo>)</mo></math> with <math><mi>a</mi><mo>=</mo><mi>X</mi><mo>/</mo><mo>(</mo><mn>1</mn><mo>+</mo><mi>X</mi><mo>)</mo></math>. The cheapest way to reach one third costs <math><msup><mi>c</mi><mo>*</mo></msup><mi>S</mi><mi>V</mi></math> with <math><msup><mi>c</mi><mo>*</mo></msup><mo>≈</mo><mn>{{derived.rent_c}}</mn></math>, at <math><mi>u</mi><mo>≈</mo><mn>{{derived.rent_u}}</mn></math> and <math><mi>X</mi><mo>≈</mo><mn>{{derived.rent_x}}</mn></math>. <span class="lab d">derived</span></div>
+<p class="proof">The unvested pool is <math><mi>R</mi><mi>V</mi><mo>/</mo><mn>2</mn></math> in steady state. The attacker earns a fraction <math><mi>a</mi></math> of the rewards issued in its window, and a reward issued <math><mi>x</mi></math> days ago is unvested by a fraction <math><mn>1</mn><mo>−</mo><mi>x</mi><mo>/</mo><mi>V</mi></math>. So its unvested total is <math><mi>a</mi><mi>R</mi><mo>(</mo><mi>d</mi><mo>−</mo><msup><mi>d</mi><mn>2</mn></msup><mo>/</mo><mn>2</mn><mi>V</mi><mo>)</mo></math>, and dividing by the pool gives the share. Its cost is <math><mi>X</mi><mi>S</mi><mi>d</mi></math>. Minimizing <math><mi>X</mi><mi>u</mi></math> subject to a share of one third is a one-dimensional search over <math><mi>u</mi></math>.</p>
+<p>At an assumed 320,000 rented GPUs at $0.20 per hour and <math><mi>V</mi><mo>=</mo><mn>14</mn></math> days, this is about ${{derived.rent_pulsar_m}}M. A six-block reorganization of a 194 s Nakamoto chain on the same network costs about ${{derived.rent_pearl_k}}k <span class="lab d">derived</span>. The inputs are assumptions, and rental supply would run dry first.</p>
+<p>Not implemented in the MVP: delegation, per-validator caps, and an inactivity leak that drains offline validators.</p>
+
+<h2 id="spin">6 Spin consensus</h2>
+<p><b>Protocol.</b> Each view has a leader, chosen by a gravity-weighted draw from <math><mi>H</mi><mo>(</mo><mtext>beacon</mtext><mo>,</mo><mtext>view</mtext><mo>)</mo></math>. The leader proposes a block extending a notarized parent, with every view in between nullified.</p>
+<ul>
+<li>Validators vote <em>notarize</em> on the first valid proposal.</li>
+<li>On a notarization, meaning votes worth at least <math><mo>⌊</mo><mn>2</mn><mi>W</mi><mo>/</mo><mn>3</mn><mo>⌋</mo><mo>+</mo><mn>1</mn></math> of the weight, they vote <em>finalize</em> unless they already voted to nullify, and move on.</li>
+<li>A view that times out is nullified.</li>
+<li>A finalization finalizes the block and all its ancestors.</li>
+<li>Certificates are BLS aggregates with a signer bitmap.</li>
+<li>Nodes forward certificates once and fetch blocks they missed.</li>
+</ul>
+<p><b>Guarantees.</b> Safety and liveness for <math><mi>α</mi><mo>&lt;</mo><mn>1</mn><mo>/</mo><mn>3</mn></math> follow from Simplex [10]. Treat a validator of weight <math><mi>w</mi></math> as <math><mi>w</mi></math> unit voters controlled by one party; quorum intersection is unchanged <span class="lab d">derived</span>. We give no new proof, and our implementation is unverified.</p>
+<div class="thm"><span class="h">Proposition 2 (accountable safety).</span> If two conflicting blocks of the same view are both finalized, signers holding at least one third of the weight signed finalize votes for both, and their votes are evidence that burns their gravity. <span class="lab d">derived</span></div>
+<p class="proof">Each finalization carries at least <math><mo>⌊</mo><mn>2</mn><mi>W</mi><mo>/</mo><mn>3</mn><mo>⌋</mo><mo>+</mo><mn>1</mn></math> weight, so the two sets intersect in more than <math><mi>W</mi><mo>/</mo><mn>3</mn></math> weight. Every validator in the intersection signed two conflicting votes for one view.</p>
+<p>Latency results are in §11. In the devnet with emulated five-region delays, finality was {{dev7.fin_p50}} ms p50 at 7 validators and {{dev13.fin_p50}} ms at 13 <span class="lab m">measured</span>. The target was about 0.4 s <span class="lab t">target</span>.</p>
+
+<h2 id="jury">7 Dark jury</h2>
+<p><b>Lottery.</b> For checkpoint <math><mi>c</mi></math> in orbit <math><mi>k</mi></math>, validator <math><mi>v</mi></math> computes a BLS signature over <math><mo>(</mo><mtext>lottery</mtext><mo>,</mo><msub><mtext>beacon</mtext><mi>k</mi></msub><mo>,</mo><mi>k</mi><mo>,</mo><mi>c</mi><mo>)</mo></math>. BLS signatures are unique, so the signature is a VRF proof and its hash is the output. The output is mapped by inverse CDF to a number of seats drawn from <math><mtext>Poisson</mtext><mo>(</mo><mi>λ</mi><msub><mi>w</mi><mi>v</mi></msub><mo>/</mo><mi>W</mi><mo>)</mo></math>, so the total number of seats is <math><mtext>Poisson</mtext><mo>(</mo><mi>λ</mi><mo>)</mo></math>. Only the winner knows it won.</p>
+<p><b>Seal.</b> A winner posts, an orbit ahead:</p>
+<ul>
+<li>a nullifier <math><mi>N</mi><mo>=</mo><mi>H</mi><mo>(</mo><mtext>id</mtext><mo>,</mo><mi>k</mi><mo>,</mo><mi>c</mi><mo>)</mo></math>;</li>
+<li>a checkpoint commitment <math><mi>H</mi><mo>(</mo><mi>c</mi><mo>,</mo><mtext>salt</mtext><mo>)</mo></math>;</li>
+<li>the line commitments
+<math display="block"><msub><mi>C</mi><mtext>id</mtext></msub><mo>=</mo><mtext>id</mtext><mo>·</mo><mi>G</mi><mo>+</mo><mi>ρ</mi><mi>H</mi><mo>,</mo><mspace width="1em"/><msub><mi>C</mi><mi>a</mi></msub><mo>=</mo><mi>a</mi><mo>·</mo><mi>G</mi><mo>+</mo><mi>σ</mi><mi>H</mi><mo>,</mo><mspace width="1em"/><mi>a</mi><mo>=</mo><mi>H</mi><mo>(</mo><mtext>id</mtext><mo>,</mo><mtext>seat</mtext><mo>)</mo><mo>,</mo></math>
+where <math><mtext>id</mtext></math> is the account's secret identity scalar and only <math><mi>H</mi><mo>(</mo><mtext>id</mtext><mo>)</mo></math> is registered;</li>
+<li>a proof that all of this belongs to a real lottery win by some registered account, without saying which.</li>
+</ul>
+<p>In the MVP a trusted attester checks the witness and signs instead of the proof (stubbed in the MVP, §10). Its signature covers the checkpoint commitment, so seals verify when posted and cannot be squatted.</p>
+<p><b>Vote.</b> At its checkpoint the juror reveals <math><mi>c</mi></math> and the salt. With <math><mi>x</mi><mo>=</mo><mi>H</mi><mo>(</mo><mi>c</mi><mo>,</mo><mtext>block</mtext><mo>)</mo></math>, it reveals one point <math><mi>y</mi><mo>=</mo><mtext>id</mtext><mo>+</mo><mi>a</mi><mi>x</mi></math> and the blinding <math><mi>τ</mi><mo>=</mo><mi>ρ</mi><mo>+</mo><mi>σ</mi><mi>x</mi></math>. Anyone checks</p>
+<div class="eq"><math display="block"><msub><mi>C</mi><mtext>id</mtext></msub><mo>+</mo><mi>x</mi><msub><mi>C</mi><mi>a</mi></msub><mo>=</mo><mi>y</mi><mi>G</mi><mo>+</mo><mi>τ</mi><mi>H</mi><mo>.</mo></math></div>
+<p>Producing a valid opening at a new <math><mi>x</mi></math> requires the committed values, so the opening also authenticates the juror.</p>
+<div class="thm"><span class="h">Lemma 3 (unmasking).</span> Two valid openings of one seat at <math><msub><mi>x</mi><mn>1</mn></msub><mo>≠</mo><msub><mi>x</mi><mn>2</mn></msub></math> determine
+<math display="block"><mtext>id</mtext><mo>=</mo><mfrac><mrow><msub><mi>y</mi><mn>1</mn></msub><msub><mi>x</mi><mn>2</mn></msub><mo>−</mo><msub><mi>y</mi><mn>2</mn></msub><msub><mi>x</mi><mn>1</mn></msub></mrow><mrow><msub><mi>x</mi><mn>2</mn></msub><mo>−</mo><msub><mi>x</mi><mn>1</mn></msub></mrow></mfrac><mo>,</mo></math>
+which anyone can match against the registry and slash. <span class="lab d">derived</span></div>
+<p class="proof">Under binding (A2), both openings satisfy <math><msub><mi>y</mi><mi>i</mi></msub><mo>=</mo><mtext>id</mtext><mo>+</mo><mi>a</mi><msub><mi>x</mi><mi>i</mi></msub></math> for the committed <math><mo>(</mo><mtext>id</mtext><mo>,</mo><mi>a</mi><mo>)</mo></math>. Solve the two linear equations.</p>
+<div class="thm"><span class="h">Lemma 4 (one point hides the juror).</span> Given one opening, every candidate identity <math><mtext>id</mtext><mo>′</mo></math> is consistent with the commitments and the point. Telling them apart requires evaluating <math><mi>H</mi><mo>(</mo><mtext>id</mtext><mo>′</mo><mo>,</mo><mtext>seat</mtext><mo>)</mo></math> at the true secret, so it requires guessing a uniformly random 252-bit scalar. <span class="lab d">derived</span></div>
+<p class="proof">For any <math><mtext>id</mtext><mo>′</mo></math>, set <math><mi>a</mi><mo>′</mo><mo>=</mo><mo>(</mo><mi>y</mi><mo>−</mo><mtext>id</mtext><mo>′</mo><mo>)</mo><mo>/</mo><mi>x</mi></math>. The <math><mi>ρ</mi><mo>′</mo><mo>,</mo><mi>σ</mi><mo>′</mo></math> that open <math><msub><mi>C</mi><mtext>id</mtext></msub><mo>,</mo><msub><mi>C</mi><mi>a</mi></msub></math> to <math><mtext>id</mtext><mo>′</mo><mo>,</mo><mi>a</mi><mo>′</mo></math> exist because Pedersen commitments are perfectly hiding, and they satisfy the opening equation by linearity. Only the relation <math><mi>a</mi><mo>=</mo><mi>H</mi><mo>(</mo><mtext>id</mtext><mo>,</mo><mtext>seat</mtext><mo>)</mo></math> separates candidates, and in the random-oracle model (A3) testing it requires the secret.</p>
+<p><b>Quorum.</b> A checkpoint is dark-final when votes carrying <math><mi>Q</mi><mo>=</mo><mo>⌈</mo><mi>q</mi><mi>λ</mi><mo>⌉</mo></math> seats back one block. Let <math><mi>H</mi><mo>∼</mo><mtext>Poisson</mtext><mo>(</mo><mi>u</mi><mo>(</mo><mn>1</mn><mo>−</mo><mi>α</mi><mo>)</mo><mi>λ</mi><mo>)</mo></math> be the honest seats online and <math><mi>A</mi><mo>∼</mo><mtext>Poisson</mtext><mo>(</mo><mi>α</mi><mi>λ</mi><mo>)</mo></math> the attacker's.</p>
+<ul>
+<li>A checkpoint stalls if <math><mi>H</mi><mo>&lt;</mo><mi>Q</mi></math>.</li>
+<li>Two conflicting certificates need <math><mi>A</mi><mo>≥</mo><mi>Q</mi><mo>−</mo><mi>H</mi><mo>/</mo><mn>2</mn></math>, because honest jurors vote once <span class="lab d">derived</span>.</li>
+</ul>
+<p>Table 3 evaluates these exactly at the design scale <span class="lab d">derived</span> and checks the implementation's lottery against the analysis <span class="lab s">simulated</span>.</p>
+<div class="tbl">{{table:jury_design}}</div>
+<div class="tbl">{{table:jury_sim}}</div>
+<p><b>Network anonymity.</b> The cryptography hides who holds a seat until the vote, and hides the account even after it. The network does not. The MVP broadcasts jury votes directly, so every vote arrives on the juror's own connection. Table 4 shows that Dandelion-style relays [20] reduce per-vote exposure to roughly the adversary's share of nodes, but a juror who votes many times is still exposed <span class="lab s">simulated</span>. Unlinkable votes over time need a mixnet with cover traffic, or a fresh network identity per vote. This is the weakness identified for anonymous proof-of-stake [19].</p>
+<div class="tbl">{{table:deanon}}</div>
+
+<h2 id="demand">8 Routed demand</h2>
+<p><b>Mechanism.</b> A user posts a job: a whitelisted model, a fee <math><mi>F</mi></math> that is locked, and a commitment to the input. Jobs posted in orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math> are routed with the beacon for orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>, which is fixed only after they were posted. Routing draws a server weighted by gravity from all holders.</p>
+<p><b>Settlement.</b> The server returns a result with a job-bound slice ticket: a valid slice whose <math><mi>A</mi></math> root is the model's registered weight root, whose <math><mi>B</mi></math> root is the job's input root, and whose seed is bound to the server. Then:</p>
+<ul>
+<li>a fraction <math><mi>β</mi></math> of the fee is burned;</li>
+<li>the server receives <math><mo>(</mo><mn>1</mn><mo>−</mo><mi>β</mi><mo>)</mo><mi>F</mi></math> plus a bonus <math><mi>B</mi></math>, paid as liquid balance and never as gravity;</li>
+<li>overdue jobs are refunded.</li>
+</ul>
+<p>We do not check that the input really came from a model's activations, which a replay check such as TOPLOC [24] would do (stubbed in the MVP, §10).</p>
+<div class="thm"><span class="h">Proposition 5 (self-dealing).</span> A coalition holding share <math><mi>s</mi></math> of gravity that posts a fake job expects to get back <math><mi>s</mi><mo>(</mo><mo>(</mo><mn>1</mn><mo>−</mo><mi>β</mi><mo>)</mo><mi>F</mi><mo>+</mo><mi>B</mi><mo>)</mo></math>. Faking loses money if and only if <math><mi>B</mi><mo>&lt;</mo><mi>F</mi><mo>(</mo><mn>1</mn><mo>/</mo><mi>s</mi><mo>−</mo><mn>1</mn><mo>+</mo><mi>β</mi><mo>)</mo></math>. <span class="lab d">derived</span></div>
+<p class="proof">The job lands on the coalition with probability <math><mi>s</mi></math>. The beacon is fixed after posting, so the poster cannot grind it. The poster pays <math><mi>F</mi></math> in every case.</p>
+<p>This does not certify that demand is real, which Demirel shows to be impossible from receipts [7]. It removes the poster's ability to choose who is paid, so faking demand is a priced loss. Table 5 confirms the routing distribution and the losses <span class="lab s">simulated</span>.</p>
+<div class="tbl">{{table:demand}}</div>
+
+<h2 id="light">9 Starlight light client</h2>
+<p><b>Handoffs.</b> A light client trusts the genesis committee. Each orbit, at least two thirds of the current committee sign a handoff digest covering the orbit, the next committee's root and the previous orbit's ticket root. The client checks one aggregate signature.</p>
+<p><b>Hardening.</b> Two rules come from security review.</p>
+<ul>
+<li>Every key in a committee must belong to the proof-of-possession registry, which blocks rogue-key aggregates.</li>
+<li>Handoffs must move the orbit forward, which blocks rollback.</li>
+</ul>
+<p><b>Skipping.</b> A client that was offline may skip ahead once signers holding at least one third of its <em>trusted</em> committee's weight have signed a later committee.</p>
+<p><b>Work for the past.</b> The client samples historical tickets from the committee-signed ticket roots and verifies each one. Buying old committee keys is then not enough to forge history; the forger must redo the GPU work. A light client of a proof-of-stake chain has no equivalent check.</p>
+<p><b>Results.</b> In the devnets the client:</p>
+<ul>
+<li>followed every handoff;</li>
+<li>verified a finality certificate and a payment's Merkle inclusion;</li>
+<li>checked a historical ticket from every closed orbit <span class="lab m">measured</span>.</li>
+</ul>
+<p><b>Size.</b> Handoffs carry explicit committee lists, so their size grows with the committee (Table 6, measured sizes; yearly figures are size × count <span class="lab d">derived</span>). The target was about 3 MB a year <span class="lab t">target</span>.</p>
+<ul>
+<li>Following every hourly orbit, it is met only by very small committees.</li>
+<li>With daily skipping, committees up to about 50 meet it.</li>
+<li>With weekly skipping, a committee of 150 meets it.</li>
+</ul>
+<p>Constant-size handoffs need a threshold group key, which needs a DKG, or SNARK compression as in Plumo [23]. Neither is implemented.</p>
+<div class="tbl">{{table:handoff}}</div>
+
+<h2 id="impl">10 Implementation</h2>
+<p>The prototype is a Rust workspace of about 5,500 lines, plus a 325-line Metal kernel and a 400-line Python attack suite.</p>
+<ul>
+<li><b>Node:</b> a deterministic state machine. Messages and timers go in; messages and timers come out.</li>
+<li><b>Drivers:</b> a discrete-event simulator in virtual time, and a multi-process devnet. The devnet is a TCP mesh on localhost in which every link delays frames by an emulated one-way latency.</li>
+<li><b>Load:</b> each devnet node mines real slice tickets on a background thread and generates client load.</li>
+<li><b>Tests:</b> {{meta.tests}} pass.</li>
+</ul>
+<div class="tbl">{{table:stubs}}</div>
+
+<h2 id="eval">11 Evaluation</h2>
+<p><b>Setup.</b> All results come from one MacBook Air M3: fanless, 8 CPU cores, 10-core GPU, 24 GB. Raw outputs are in <span class="mono">docs/results/</span>.</p>
+<p><b>Latency model.</b> Inter-region delays are an input assumption, roughly half of typical public round-trip times between five regions. They are not measured.</p>
+<p><b>What the two drivers measure.</b> The simulator models the network only. The devnet adds real compute, and therefore CPU contention, because all the processes share one laptop.</p>
+<div class="tbl">{{table:finality}}</div>
+<figure class="wide"><svg id="fig-fin" viewBox="0 0 760 290" role="img" aria-label="Finality p50 and p99 by setup, with the 400 ms target"></svg>
+<figcaption><b>Figure 1.</b> Finality, proposal to finalized, at every node for every block. The dashed line is the 0.4 s target. Devnet values are measured; simulator values are simulated.</figcaption></figure>
+<p><b>Reading.</b></p>
+<ul>
+<li><b>Median:</b> the target is met at every size tested.</li>
+<li><b>13-node tail:</b> the devnet's p99 sits above target. The simulator, with the same network and no compute, stays below it, so the gap is CPU contention.</li>
+<li><b>Cross-node agreement:</b> no two nodes disagreed on any finalized height in any run <span class="lab m">measured</span>.</li>
+</ul>
+<p><b>Attacks on consensus</b> (Table 8) <span class="lab s">simulated</span>. The attacker:</p>
+<ul>
+<li>sends conflicting blocks to two honest halves;</li>
+<li>votes for both blocks, and sends each vote only to the matching half;</li>
+<li>in some runs, also delays honest traffic across the halves.</li>
+</ul>
+<div class="tbl">{{table:consensus}}</div>
+<figure><svg id="fig-cons" viewBox="0 0 760 250" role="img" aria-label="Honest liveness under attack by attacker gravity share"></svg>
+<figcaption><b>Figure 2.</b> Honest finalized height relative to an all-honest baseline, by attacker share. Red marks show runs with conflicting finality: only 40% with network control. Simulated.</figcaption></figure>
+<p><b>Reading.</b></p>
+<ul>
+<li>At or below one third of gravity, safety held in every run.</li>
+<li>Beyond it, safety broke only when the adversary also controlled network timing. The evidence then slashed exactly the attackers.</li>
+<li>Liveness under attack is poor. The views that attackers lead are lost, and a standing partition halts progress, as BFT protocols do under asynchrony.</li>
+</ul>
+
+<h2 id="limits">12 Limitations and open problems</h2>
+<ul>
+<li><b>Hardness is a conjecture.</b> Conjecture 1 is unproven. Our attacks cover the classes in Table 1, not all attacks. The fold uses <span class="mono">fmix32</span>, a mixing function rather than a vetted primitive.</li>
+<li><b>Useful mining costs more than pure mining.</b> A pure miner skips noise removal and so pays {{m0.useful_min}}–{{m0.useful_max}}% less than a useful one on our GPU. This is why consensus weight never depends on usefulness.</li>
+<li><b>Stubs.</b> The zero-knowledge seal proof, the threshold beacon, DKG, the inference replay check and private inputs are all stubbed or missing (§10).</li>
+<li><b>Jurors are visible on the network.</b> Direct broadcast deanonymizes every vote, and relays alone are not enough over time.</li>
+<li><b>Thresholds.</b> The visible committee tolerates <math><mi>α</mi><mo>&lt;</mo><mn>1</mn><mo>/</mo><mn>3</mn></math>, and the jury at practical sizes less, where Nakamoto consensus tolerates up to one half.</li>
+<li><b>Light client.</b> It meets its size target only with skipping or small committees.</li>
+<li><b>Scope.</b> One machine with emulated latency, small committees, short runs, and no persistence, state sync or smart contracts. Routing is per orbit, so jobs are batch work, and inputs are visible to servers.</li>
+</ul>
+
+<h2 id="refs">References</h2>
+<ol class="refs">
+<li>I. Komargodski, O. Weinstein. Proofs of Useful Work from Arbitrary Matrix Multiplication. <a href="https://arxiv.org/abs/2504.09971" target="_blank" rel="noopener">arXiv:2504.09971</a>, 2025.</li>
+<li>Pearl Research Labs. Pearl INT whitepaper. <a href="https://pearlresearch.ai/research/int-whitepaper" target="_blank" rel="noopener">pearlresearch.ai</a>, 2026.</li>
+<li>Pearl Research Labs. Pearl node source. <a href="https://github.com/pearl-research-labs/pearl" target="_blank" rel="noopener">github.com/pearl-research-labs/pearl</a>.</li>
+<li>A. Basu. The Usefulness Gap in Proof-of-Useful-Work: An Empirical Study of Pearl's cuPOW Protocol. <a href="https://arxiv.org/abs/2606.04819" target="_blank" rel="noopener">arXiv:2606.04819</a>, 2026.</li>
+<li>R. Pass. The Economics of Proof-of-Useful-Work. <a href="https://arxiv.org/abs/2606.06700" target="_blank" rel="noopener">arXiv:2606.06700</a>, 2026.</li>
+<li>SoK: Is Proof-of-Useful-Work Really Useful? <a href="https://eprint.iacr.org/2025/1814" target="_blank" rel="noopener">ePrint 2025/1814</a>.</li>
+<li>Ö. Demirel. Proof of Demand Is Not Proof of Work. <a href="https://eprint.iacr.org/2026/1492" target="_blank" rel="noopener">ePrint 2026/1492</a>.</li>
+<li>M. Fitzi, A. Kiayias, G. Panagiotakos, A. Russell. Ofelimos: Combinatorial Optimization via Proof-of-Useful-Work. <a href="https://eprint.iacr.org/2021/1379" target="_blank" rel="noopener">ePrint 2021/1379</a>, CRYPTO 2022.</li>
+<li>A. Kattis, J. Bonneau. Proof of Necessary Work: Succinct State Verification with Fairness Guarantees. <a href="https://eprint.iacr.org/2020/190" target="_blank" rel="noopener">ePrint 2020/190</a>, FC 2023.</li>
+<li>B. Y. Chan, R. Pass. Simplex Consensus: A Simple and Fast Consensus Protocol. <a href="https://eprint.iacr.org/2023/463" target="_blank" rel="noopener">ePrint 2023/463</a>, TCC 2023.</li>
+<li>K. Babel et al. Mysticeti: Reaching the Limits of Latency with Uncertified DAGs. <a href="https://arxiv.org/abs/2310.14821" target="_blank" rel="noopener">arXiv:2310.14821</a>, NDSS 2025.</li>
+<li>R. Pass, E. Shi. Hybrid Consensus: Efficient Consensus in the Permissionless Model. <a href="https://eprint.iacr.org/2016/917" target="_blank" rel="noopener">ePrint 2016/917</a>.</li>
+<li>I. Abraham et al. Solida: A Blockchain Protocol Based on Reconfigurable Byzantine Consensus. <a href="https://arxiv.org/abs/1612.02916" target="_blank" rel="noopener">arXiv:1612.02916</a>.</li>
+<li>R. Pass, E. Shi. FruitChains: A Fair Blockchain. <a href="https://eprint.iacr.org/2016/916" target="_blank" rel="noopener">ePrint 2016/916</a>, PODC 2017.</li>
+<li>V. Bagaria, S. Kannan, D. Tse, G. Fanti, P. Viswanath. Prism: Deconstructing the Blockchain to Approach Physical Limits. <a href="https://eprint.iacr.org/2018/992" target="_blank" rel="noopener">ePrint 2018/992</a>, CCS 2019.</li>
+<li>J. Chen, S. Micali. Algorand. <a href="https://arxiv.org/abs/1607.01341" target="_blank" rel="noopener">arXiv:1607.01341</a>.</li>
+<li>T. Kerber, A. Kiayias, M. Kohlweiss, V. Zikas. Ouroboros Crypsinous: Privacy-Preserving Proof-of-Stake. <a href="https://eprint.iacr.org/2018/1132" target="_blank" rel="noopener">ePrint 2018/1132</a>, S&amp;P 2019.</li>
+<li>C. Gentry, S. Halevi, H. Krawczyk, B. Magri, J. B. Nielsen, T. Rabin, S. Yakoubov. YOSO: You Only Speak Once. <a href="https://eprint.iacr.org/2021/210" target="_blank" rel="noopener">ePrint 2021/210</a>, CRYPTO 2021.</li>
+<li>M. Kohlweiss, V. Madathil, K. Nayak, A. Scafuro. On the Anonymity Guarantees of Anonymous Proof-of-Stake Protocols. <a href="https://eprint.iacr.org/2021/409" target="_blank" rel="noopener">ePrint 2021/409</a>, S&amp;P 2021.</li>
+<li>S. B. Venkatakrishnan, G. Fanti, P. Viswanath. Dandelion: Redesigning the Bitcoin Network for Anonymity. <a href="https://arxiv.org/abs/1701.04439" target="_blank" rel="noopener">arXiv:1701.04439</a>, 2017.</li>
+<li>Privacy and Scaling Explorations. Rate-Limiting Nullifier (RLN). <a href="https://rate-limiting-nullifier.github.io/rln-docs/what_is_rln.html" target="_blank" rel="noopener">rln-docs</a>.</li>
+<li>B. Bünz, L. Kiffer, L. Luu, M. Zamani. FlyClient: Super-Light Clients for Cryptocurrencies. <a href="https://eprint.iacr.org/2019/226" target="_blank" rel="noopener">ePrint 2019/226</a>.</li>
+<li>Plumo: An Ultralight Blockchain Client. <a href="https://eprint.iacr.org/2021/1361" target="_blank" rel="noopener">ePrint 2021/1361</a>.</li>
+<li>Prime Intellect. TOPLOC: A Locality Sensitive Hashing Scheme for Trustless Verifiable Inference. <a href="https://arxiv.org/abs/2501.16007" target="_blank" rel="noopener">arXiv:2501.16007</a>.</li>
+<li>Gensyn. Verde: Verification via Refereed Delegation for Machine Learning Programs. <a href="https://arxiv.org/abs/2502.19405" target="_blank" rel="noopener">arXiv:2502.19405</a>.</li>
+<li>TEE.fail. <a href="https://tee.fail/" target="_blank" rel="noopener">tee.fail</a>, IEEE S&amp;P 2026.</li>
+<li>J. Thaler. Time-Optimal Interactive Proofs for Circuit Evaluation. <a href="https://arxiv.org/abs/1304.3812" target="_blank" rel="noopener">arXiv:1304.3812</a>, CRYPTO 2013.</li>
+<li>Pearl Research Labs. Pearl FP8 whitepaper (draft). <a href="https://pearlresearch.ai/Pearl_Whitepaper.pdf" target="_blank" rel="noopener">pearlresearch.ai</a>, 2026.</li>
+<li>Y. Bar-On, I. Komargodski, O. Weinstein. Proof of Work With External Utilities. <a href="https://arxiv.org/abs/2505.21685" target="_blank" rel="noopener">arXiv:2505.21685</a>, 2025.</li>
+<li>Commonware. Simplex consensus (commonware-consensus). <a href="https://docs.rs/commonware-consensus/latest/src/commonware_consensus/simplex/mod.rs.html" target="_blank" rel="noopener">docs.rs</a>.</li>
+</ol>
+</article>
+
+<script>
+window.PULSAR_DATA = {{json:data}};
+</script>
+<script>
+(() => {
+  const D = window.PULSAR_DATA;
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+  const text = (p, x, y, s, attrs) => { const t = el("text", Object.assign({ x, y }, attrs || {}), p); t.textContent = s; return t; };
+
+  // Figure 1: finality p50/p99 bars by setup, target line at 400 ms.
+  const f = document.getElementById("fig-fin");
+  const rows = D.finality;
+  const W = 760, H = 290, m = { l: 210, r: 30, t: 14, b: 40 };
+  // Leave room after the longest bar for its p50/p99 label.
+  const max = Math.ceil((Math.max(600, ...rows.map(r => r.p99)) + 160) / 100) * 100;
+  const x = v => m.l + (v / max) * (W - m.l - m.r);
+  const rowH = (H - m.t - m.b) / rows.length;
+  Array.from({ length: max / 100 + 1 }, (_, k) => k * 100).filter(v => max <= 800 || v % 200 === 0).forEach(v => {
+    el("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, class: "grid" }, f);
+    text(f, x(v), H - m.b + 16, v + " ms", { "text-anchor": "middle" });
+  });
+  // The target line goes under the labels so their halo keeps them readable.
+  el("line", { x1: x(400), x2: x(400), y1: m.t - 4, y2: H - m.b, style: "stroke:var(--ink);stroke-dasharray:4 3" }, f);
+  text(f, x(400) + 4, m.t + 6, "target 400 ms", { class: "ink" });
+  rows.forEach((r, i) => {
+    const y = m.t + i * rowH + 5, h = (rowH - 10) / 2;
+    text(f, m.l - 10, y + h + 3, r.label, { "text-anchor": "end", class: "ink" });
+    el("rect", { x: x(0), y, width: x(r.p50) - x(0), height: h, style: "fill:var(--accent)" }, f);
+    el("rect", { x: x(0), y: y + h + 1, width: x(r.p99) - x(0), height: h, style: "fill:var(--accent);opacity:.35" }, f);
+    text(f, x(r.p99) + 6, y + h + 4, `p50 ${r.p50} · p99 ${r.p99}`, { class: "halo" });
+  });
+
+  // Figure 2: liveness under consensus attack.
+  const g = document.getElementById("fig-cons");
+  const cons = D.consensus;
+  const W2 = 760, H2 = 250, m2 = { l: 60, r: 20, t: 16, b: 46 };
+  const shares = [...new Set(cons.map(c => c.share))];
+  const gw = (W2 - m2.l - m2.r) / shares.length;
+  const y2 = v => H2 - m2.b - v * (H2 - m2.t - m2.b);
+  [0, 0.25, 0.5, 0.75, 1].forEach(v => {
+    el("line", { x1: m2.l, x2: W2 - m2.r, y1: y2(v), y2: y2(v), class: "grid" }, g);
+    text(g, m2.l - 8, y2(v) + 4, Math.round(v * 100) + "%", { "text-anchor": "end" });
+  });
+  shares.forEach((s, i) => {
+    const x0 = m2.l + i * gw + gw * 0.15;
+    text(g, m2.l + i * gw + gw / 2, H2 - m2.b + 16, Math.round(s * 100) + "% attacker", { "text-anchor": "middle", class: "ink" });
+    cons.filter(c => c.share === s).forEach(c => {
+      const w = gw * 0.32, xx = x0 + (c.partition ? w + 6 : 0);
+      el("rect", { x: xx, y: y2(c.live), width: w, height: y2(0) - y2(c.live), style: `fill:var(--accent);opacity:${c.partition ? .4 : 1}` }, g);
+      if (c.violations > 0) {
+        el("circle", { cx: xx + w / 2, cy: y2(c.live) - 10, r: 5, style: "fill:#C0392B" }, g);
+        text(g, xx + w / 2, y2(c.live) - 20, c.violations + " violations", { "text-anchor": "middle", style: "fill:#C0392B" });
+      }
+    });
+  });
+  el("rect", { x: m2.l, y: H2 - 18, width: 10, height: 10, style: "fill:var(--accent)" }, g);
+  text(g, m2.l + 16, H2 - 9, "no network control", {});
+  el("rect", { x: m2.l + 150, y: H2 - 18, width: 10, height: 10, style: "fill:var(--accent);opacity:.4" }, g);
+  text(g, m2.l + 166, H2 - 9, "with 2 s cross-half delay (network adversary)", {});
+})();
+</script>
