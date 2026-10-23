@@ -51,6 +51,9 @@ pub struct SimConfig {
     /// Jobs per second posted by each funded user account (index = user number).
     pub job_posts_per_s: Vec<f64>,
     pub users: u32,
+    /// Worst-case network adversary: extra delay on honest↔honest messages that cross
+    /// between the two honest halves (alternate honest nodes by id). `None` = no control.
+    pub partition_delay_ms: Option<u64>,
 }
 
 impl SimConfig {
@@ -71,6 +74,7 @@ impl SimConfig {
             transfers_per_s: 5.0,
             job_posts_per_s: vec![],
             users: 4,
+            partition_delay_ms: None,
         }
     }
 }
@@ -119,7 +123,16 @@ impl Sim {
         let n = cfg.behaviors.len() as u16;
         let gravity = cfg.gravity.clone();
         let genesis = devnet_genesis(cfg.params.clone(), n, cfg.users, |i| gravity[i as usize]);
-        let nodes = (0..n).map(|i| Node::new(i, &genesis, cfg.behaviors[i as usize])).collect();
+        let coalition: Vec<u16> = (0..n).filter(|i| cfg.behaviors[*i as usize] != Behavior::Honest).collect();
+        let nodes = (0..n)
+            .map(|i| {
+                let mut node = Node::new(i, &genesis, cfg.behaviors[i as usize]);
+                if node.behavior != Behavior::Honest {
+                    node.coalition = coalition.clone();
+                }
+                node
+            })
+            .collect();
         let rng = ChaCha8Rng::seed_from_u64(cfg.seed);
         let users = cfg.users as usize;
         let mut sim = Sim {
@@ -169,8 +182,20 @@ impl Sim {
         self.queue.push(Reverse((at, self.seq, ev)));
     }
 
+    fn honest_half(&self, i: usize) -> Option<usize> {
+        let honest: Vec<usize> = (0..self.nodes.len()).filter(|j| self.cfg.behaviors[*j] == Behavior::Honest).collect();
+        honest.iter().position(|j| *j == i).map(|k| k % 2)
+    }
+
     fn send(&mut self, from: usize, to: usize, msg: Msg) {
-        let delay = self.cfg.latency.sample(from, to, &mut self.rng);
+        let mut delay = self.cfg.latency.sample(from, to, &mut self.rng);
+        if let Some(extra) = self.cfg.partition_delay_ms {
+            if let (Some(a), Some(b)) = (self.honest_half(from), self.honest_half(to)) {
+                if a != b {
+                    delay += extra;
+                }
+            }
+        }
         self.seq += 1;
         let id = self.seq;
         self.messages += 1;

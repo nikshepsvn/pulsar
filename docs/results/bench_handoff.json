@@ -1,0 +1,60 @@
+{
+  "bench": "light-client handoffs (real BLS aggregates, explicit committee lists)",
+  "orbit": "1 hour",
+  "rows": [
+    {
+      "committee": 4,
+      "handoff_bytes": 385.0,
+      "mb_per_year_every_orbit": 3.37491,
+      "mb_per_year_skip_daily": 0.22828125,
+      "mb_per_year_skip_weekly": 0.0326125,
+      "verified": true,
+      "verify_ms": 0.7454999999999999
+    },
+    {
+      "committee": 7,
+      "handoff_bytes": 559.0,
+      "mb_per_year_every_orbit": 4.900194,
+      "mb_per_year_skip_daily": 0.35538825,
+      "mb_per_year_skip_weekly": 0.05077114,
+      "verified": true,
+      "verify_ms": 0.785708
+    },
+    {
+      "committee": 16,
+      "handoff_bytes": 1082.0,
+      "mb_per_year_every_orbit": 9.484812,
+      "mb_per_year_skip_daily": 0.7370745,
+      "mb_per_year_skip_weekly": 0.10529924,
+      "verified": true,
+      "verify_ms": 0.991084
+    },
+    {
+      "committee": 50,
+      "handoff_bytes": 3059.0,
+      "mb_per_year_every_orbit": 26.815194,
+      "mb_per_year_skip_daily": 2.17944675,
+      "mb_per_year_skip_weekly": 0.31135806,
+      "verified": true,
+      "verify_ms": 1.896916
+    },
+    {
+      "committee": 100,
+      "handoff_bytes": 5965.0,
+      "mb_per_year_every_orbit": 52.28919,
+      "mb_per_year_skip_daily": 4.30008825,
+      "mb_per_year_skip_weekly": 0.61431514,
+      "verified": true,
+      "verify_ms": 3.181416
+    },
+    {
+      "committee": 150,
+      "handoff_bytes": 8871.0,
+      "mb_per_year_every_orbit": 77.763186,
+      "mb_per_year_skip_daily": 6.42072975,
+      "mb_per_year_skip_weekly": 0.91727222,
+      "verified": true,
+      "verify_ms": 4.511958
+    }
+  ]
+}

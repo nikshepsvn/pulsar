@@ -1,0 +1,104 @@
+{
+  "kind": "simulated (network model, no consensus)",
+  "note": "stem 0 = direct broadcast, which is what the MVP devnet does",
+  "rows": [
+    {
+      "adversary_node_share": 0.15,
+      "exposed_after_100_votes": 1.0,
+      "exposed_after_10_votes": 1.0,
+      "mean_added_latency_ms": 0.0,
+      "per_vote_deanonymization": 1.0,
+      "stem_hops": 0
+    },
+    {
+      "adversary_node_share": 0.15,
+      "exposed_after_100_votes": 0.9999999437829349,
+      "exposed_after_10_votes": 0.8116408088066366,
+      "mean_added_latency_ms": 67.8514,
+      "per_vote_deanonymization": 0.15375,
+      "stem_hops": 1
+    },
+    {
+      "adversary_node_share": 0.15,
+      "exposed_after_100_votes": 0.9999999175219622,
+      "exposed_after_10_votes": 0.8042806196759963,
+      "mean_added_latency_ms": 135.4405,
+      "per_vote_deanonymization": 0.1505,
+      "stem_hops": 2
+    },
+    {
+      "adversary_node_share": 0.15,
+      "exposed_after_100_votes": 0.9999999564096831,
+      "exposed_after_10_votes": 0.8163719583068411,
+      "mean_added_latency_ms": 269.8634,
+      "per_vote_deanonymization": 0.1559,
+      "stem_hops": 4
+    },
+    {
+      "adversary_node_share": 0.2,
+      "exposed_after_100_votes": 1.0,
+      "exposed_after_10_votes": 1.0,
+      "mean_added_latency_ms": 0.0,
+      "per_vote_deanonymization": 1.0,
+      "stem_hops": 0
+    },
+    {
+      "adversary_node_share": 0.2,
+      "exposed_after_100_votes": 0.9999999998443587,
+      "exposed_after_10_votes": 0.8954768489804629,
+      "mean_added_latency_ms": 69.2493,
+      "per_vote_deanonymization": 0.20215,
+      "stem_hops": 1
+    },
+    {
+      "adversary_node_share": 0.2,
+      "exposed_after_100_votes": 0.9999999998322076,
+      "exposed_after_10_votes": 0.894688147513722,
+      "mean_added_latency_ms": 136.4901,
+      "per_vote_deanonymization": 0.20155,
+      "stem_hops": 2
+    },
+    {
+      "adversary_node_share": 0.2,
+      "exposed_after_100_votes": 0.9999999998766024,
+      "exposed_after_10_votes": 0.8978753273688803,
+      "mean_added_latency_ms": 269.96295,
+      "per_vote_deanonymization": 0.204,
+      "stem_hops": 4
+    },
+    {
+      "adversary_node_share": 0.33,
+      "exposed_after_100_votes": 1.0,
+      "exposed_after_10_votes": 1.0,
+      "mean_added_latency_ms": 0.0,
+      "per_vote_deanonymization": 1.0,
+      "stem_hops": 0
+    },
+    {
+      "adversary_node_share": 0.33,
+      "exposed_after_100_votes": 1.0,
+      "exposed_after_10_votes": 0.9826628049789483,
+      "mean_added_latency_ms": 69.69355,
+      "per_vote_deanonymization": 0.33335,
+      "stem_hops": 1
+    },
+    {
+      "adversary_node_share": 0.33,
+      "exposed_after_100_votes": 1.0,
+      "exposed_after_10_votes": 0.9814009855203949,
+      "mean_added_latency_ms": 137.40805,
+      "per_vote_deanonymization": 0.32865,
+      "stem_hops": 2
+    },
+    {
+      "adversary_node_share": 0.33,
+      "exposed_after_100_votes": 1.0,
+      "exposed_after_10_votes": 0.9840894178891446,
+      "mean_added_latency_ms": 271.92385,
+      "per_vote_deanonymization": 0.33905,
+      "stem_hops": 4
+    }
+  ],
+  "study": "juror deanonymization from the network (link + timing), 100 nodes in 5 regions",
+  "votes_per_cell": 20000
+}

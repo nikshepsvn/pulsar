@@ -110,6 +110,7 @@ pub struct Job {
     pub input_seed: u64,
     pub posted_orbit: u64,
     pub routed_orbit: u64,
+    pub server: Option<ValidatorId>,
     pub status: JobStatus,
 }
 
@@ -291,6 +292,7 @@ impl Ledger {
                 JobStatus::Open if job.posted_orbit + 1 <= k => {
                     let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &job.id]));
                     job.status = JobStatus::Routed(server);
+                    job.server = Some(server);
                     job.routed_orbit = k;
                     events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
                 }
@@ -386,7 +388,7 @@ impl Ledger {
         let id = job_id(poster, nonce, input_root);
         self.accounts[poster as usize].balance -= fee;
         self.accounts[poster as usize].nonce += 1;
-        self.jobs.insert(id, Job { id, poster, model, fee, input_root: *input_root, input_seed, posted_orbit: orbit, routed_orbit: 0, status: JobStatus::Open });
+        self.jobs.insert(id, Job { id, poster, model, fee, input_root: *input_root, input_seed, posted_orbit: orbit, routed_orbit: 0, server: None, status: JobStatus::Open });
         Ok(vec![])
     }
 

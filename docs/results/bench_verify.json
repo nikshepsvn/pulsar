@@ -1,0 +1,35 @@
+{
+  "bench": "ticket verification, one CPU core",
+  "cases": [
+    {
+      "n": 512,
+      "params": "devnet",
+      "r": 256,
+      "s": 257,
+      "samples": 1000,
+      "t": 64,
+      "ticket_bytes": 33166,
+      "verify_us": {
+        "mean": 212.56975400000005,
+        "p50": 196.625,
+        "p90": 234.5,
+        "p99": 344.125
+      }
+    },
+    {
+      "n": 4096,
+      "params": "design",
+      "r": 256,
+      "s": 257,
+      "samples": 1000,
+      "t": 64,
+      "ticket_bytes": 33550,
+      "verify_us": {
+        "mean": 198.0751570000002,
+        "p50": 196.417,
+        "p90": 201.541,
+        "p99": 217.959
+      }
+    }
+  ]
+}

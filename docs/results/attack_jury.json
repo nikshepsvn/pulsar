@@ -1,0 +1,158 @@
+{
+  "lottery_monte_carlo": {
+    "kind": "simulated (real VRF and seat draw, random beacons)",
+    "lambda": 24.0,
+    "quorum_seats": 16,
+    "rows": [
+      {
+        "analytic": 0.9655999059404252,
+        "attacker_gravity_share": 0.0,
+        "draws": 3000,
+        "expected_mean": 24.0,
+        "honest_reach_quorum_measured": 0.963,
+        "honest_seats_mean": 23.975666666666665
+      },
+      {
+        "analytic": 0.8631280532319162,
+        "attacker_gravity_share": 0.15,
+        "draws": 3000,
+        "expected_mean": 20.4,
+        "honest_reach_quorum_measured": 0.8546666666666667,
+        "honest_seats_mean": 20.372
+      },
+      {
+        "analytic": 0.7979414808621539,
+        "attacker_gravity_share": 0.2,
+        "draws": 3000,
+        "expected_mean": 19.200000000000003,
+        "honest_reach_quorum_measured": 0.7983333333333333,
+        "honest_seats_mean": 19.180333333333333
+      },
+      {
+        "analytic": 0.5411722076951032,
+        "attacker_gravity_share": 0.33,
+        "draws": 3000,
+        "expected_mean": 16.08,
+        "honest_reach_quorum_measured": 0.5406666666666666,
+        "honest_seats_mean": 16.034
+      }
+    ]
+  },
+  "note": "full-node runs share orbit 1's genesis-fixed beacon across shares, so their few checkpoints are correlated; the lottery Monte Carlo is the cleaner check of the model",
+  "rows": [
+    {
+      "analytic_honest_reach_quorum": 0.9655999059404252,
+      "attacker_gravity_share": 0.0,
+      "attacker_share_of_orbit1_committee": 0.0,
+      "checkpoints_observed": 120,
+      "dark_final_real_fraction": 0.9333333333333333,
+      "fake_block_certified": 0,
+      "honest_seats_mean": 25.6,
+      "honest_seats_per_checkpoint": [
+        26,
+        32,
+        17,
+        26,
+        27,
+        19,
+        34,
+        37,
+        27,
+        26,
+        24,
+        21,
+        30,
+        15,
+        23
+      ],
+      "lambda": 24.0,
+      "quorum_seats": 16
+    },
+    {
+      "analytic_honest_reach_quorum": 0.8631280532319162,
+      "attacker_gravity_share": 0.15,
+      "attacker_share_of_orbit1_committee": 0.15,
+      "checkpoints_observed": 104,
+      "dark_final_real_fraction": 0.9230769230769231,
+      "fake_block_certified": 0,
+      "honest_seats_mean": 23.153846153846153,
+      "honest_seats_per_checkpoint": [
+        22,
+        29,
+        14,
+        22,
+        22,
+        17,
+        30,
+        33,
+        24,
+        21,
+        23,
+        24,
+        20
+      ],
+      "lambda": 24.0,
+      "quorum_seats": 16
+    },
+    {
+      "analytic_honest_reach_quorum": 0.7979414808621539,
+      "attacker_gravity_share": 0.2,
+      "attacker_share_of_orbit1_committee": 0.2,
+      "checkpoints_observed": 104,
+      "dark_final_real_fraction": 0.8461538461538461,
+      "fake_block_certified": 0,
+      "honest_seats_mean": 21.615384615384617,
+      "honest_seats_per_checkpoint": [
+        19,
+        27,
+        12,
+        22,
+        22,
+        15,
+        28,
+        32,
+        24,
+        20,
+        21,
+        17,
+        22
+      ],
+      "lambda": 24.0,
+      "quorum_seats": 16
+    },
+    {
+      "analytic_honest_reach_quorum": 0.5411722076951032,
+      "attacker_gravity_share": 0.33,
+      "attacker_share_of_orbit1_committee": 0.33,
+      "checkpoints_observed": 104,
+      "dark_final_real_fraction": 0.8461538461538461,
+      "fake_block_certified": 0,
+      "honest_seats_mean": 18.307692307692307,
+      "honest_seats_per_checkpoint": [
+        17,
+        22,
+        12,
+        18,
+        18,
+        11,
+        23,
+        28,
+        18,
+        17,
+        17,
+        19,
+        18
+      ],
+      "lambda": 24.0,
+      "quorum_seats": 16
+    }
+  ],
+  "setup": {
+    "checkpoints_from_orbit": 1,
+    "duration_ms": 60000,
+    "kind": "simulated",
+    "lambda_devnet": 24,
+    "validators": 10
+  },
+  "study": "attacker jurors vote only for a fake checkpoint block (withholding the real vote)"
+}

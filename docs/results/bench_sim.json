@@ -1,0 +1,241 @@
+{
+  "bench": "simulated finality (virtual time; network only, compute excluded)",
+  "duration_ms": 60000,
+  "runs": [
+    {
+      "latency": "const 50 ms",
+      "report": {
+        "blocks_per_s": 6.65,
+        "bytes": 23681664,
+        "checkpoints_dark_final": 105,
+        "checkpoints_total": 182,
+        "dark_finality_ms": {
+          "count": 105,
+          "max": 350,
+          "p50": 350,
+          "p90": 350,
+          "p99": 350
+        },
+        "duration_ms": 60000,
+        "finality_ms": {
+          "count": 2793,
+          "max": 150,
+          "p50": 150,
+          "p90": 150,
+          "p99": 150
+        },
+        "honest_nodes": 7,
+        "jobs_settled": 0,
+        "messages": 73878,
+        "min_finalized_height": 399,
+        "notarize_ms": {
+          "count": 2793,
+          "max": 100,
+          "p50": 100,
+          "p90": 100,
+          "p99": 100
+        },
+        "orbits_started": 2,
+        "safety_violations": 0,
+        "slashed": [],
+        "tickets_accepted": 118,
+        "tx_latency_ms": {
+          "count": 412,
+          "max": 350,
+          "p50": 269,
+          "p90": 332,
+          "p99": 349
+        }
+      },
+      "validators": 7
+    },
+    {
+      "latency": "uniform 40-150 ms",
+      "report": {
+        "blocks_per_s": 5.133333333333334,
+        "bytes": 23164866,
+        "checkpoints_dark_final": 63,
+        "checkpoints_total": 140,
+        "dark_finality_ms": {
+          "count": 63,
+          "max": 676,
+          "p50": 604,
+          "p90": 638,
+          "p99": 668
+        },
+        "duration_ms": 60000,
+        "finality_ms": {
+          "count": 2158,
+          "max": 366,
+          "p50": 294,
+          "p90": 326,
+          "p99": 348
+        },
+        "honest_nodes": 7,
+        "jobs_settled": 0,
+        "messages": 58128,
+        "min_finalized_height": 308,
+        "notarize_ms": {
+          "count": 2158,
+          "max": 278,
+          "p50": 191,
+          "p90": 223,
+          "p99": 249
+        },
+        "orbits_started": 2,
+        "safety_violations": 0,
+        "slashed": [],
+        "tickets_accepted": 135,
+        "tx_latency_ms": {
+          "count": 433,
+          "max": 648,
+          "p50": 480,
+          "p90": 570,
+          "p99": 637
+        }
+      },
+      "validators": 7
+    },
+    {
+      "latency": "5 regions + 10 ms jitter",
+      "report": {
+        "blocks_per_s": 6.566666666666666,
+        "bytes": 23345262,
+        "checkpoints_dark_final": 105,
+        "checkpoints_total": 182,
+        "dark_finality_ms": {
+          "count": 105,
+          "max": 494,
+          "p50": 404,
+          "p90": 445,
+          "p99": 493
+        },
+        "duration_ms": 60000,
+        "finality_ms": {
+          "count": 2758,
+          "max": 227,
+          "p50": 185,
+          "p90": 212,
+          "p99": 221
+        },
+        "honest_nodes": 7,
+        "jobs_settled": 0,
+        "messages": 73026,
+        "min_finalized_height": 394,
+        "notarize_ms": {
+          "count": 2758,
+          "max": 198,
+          "p50": 116,
+          "p90": 152,
+          "p99": 192
+        },
+        "orbits_started": 2,
+        "safety_violations": 0,
+        "slashed": [],
+        "tickets_accepted": 116,
+        "tx_latency_ms": {
+          "count": 390,
+          "max": 496,
+          "p50": 316,
+          "p90": 403,
+          "p99": 473
+        }
+      },
+      "validators": 7
+    },
+    {
+      "latency": "5 regions + 10 ms jitter",
+      "report": {
+        "blocks_per_s": 6.216666666666667,
+        "bytes": 88920000,
+        "checkpoints_dark_final": 169,
+        "checkpoints_total": 312,
+        "dark_finality_ms": {
+          "count": 169,
+          "max": 585,
+          "p50": 436,
+          "p90": 514,
+          "p99": 543
+        },
+        "duration_ms": 60000,
+        "finality_ms": {
+          "count": 4852,
+          "max": 291,
+          "p50": 217,
+          "p90": 265,
+          "p99": 285
+        },
+        "honest_nodes": 13,
+        "jobs_settled": 0,
+        "messages": 250344,
+        "min_finalized_height": 373,
+        "notarize_ms": {
+          "count": 4852,
+          "max": 243,
+          "p50": 142,
+          "p90": 189,
+          "p99": 235
+        },
+        "orbits_started": 2,
+        "safety_violations": 0,
+        "slashed": [],
+        "tickets_accepted": 245,
+        "tx_latency_ms": {
+          "count": 559,
+          "max": 644,
+          "p50": 352,
+          "p90": 459,
+          "p99": 547
+        }
+      },
+      "validators": 13
+    },
+    {
+      "latency": "5 regions + 10 ms jitter",
+      "report": {
+        "blocks_per_s": 5.966666666666667,
+        "bytes": 185907852,
+        "checkpoints_dark_final": 228,
+        "checkpoints_total": 437,
+        "dark_finality_ms": {
+          "count": 228,
+          "max": 622,
+          "p50": 501,
+          "p90": 560,
+          "p99": 618
+        },
+        "duration_ms": 60000,
+        "finality_ms": {
+          "count": 6802,
+          "max": 314,
+          "p50": 252,
+          "p90": 285,
+          "p99": 308
+        },
+        "honest_nodes": 19,
+        "jobs_settled": 0,
+        "messages": 519426,
+        "min_finalized_height": 358,
+        "notarize_ms": {
+          "count": 6802,
+          "max": 243,
+          "p50": 160,
+          "p90": 195,
+          "p99": 236
+        },
+        "orbits_started": 2,
+        "safety_violations": 0,
+        "slashed": [],
+        "tickets_accepted": 345,
+        "tx_latency_ms": {
+          "count": 630,
+          "max": 629,
+          "p50": 403,
+          "p90": 521,
+          "p99": 581
+        }
+      },
+      "validators": 19
+    }
+  ]
+}

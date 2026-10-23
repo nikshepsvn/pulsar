@@ -98,10 +98,20 @@ enum Input {
     LocalTx(Tx),
 }
 
+/// Largest frame a peer may send: a full block of tickets is ~13 MB, so 32 MB is ample.
+const MAX_FRAME: usize = 32 << 20;
+
 async fn read_frame(s: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let len = s.read_u32().await? as usize;
-    let mut buf = vec![0u8; len];
-    s.read_exact(&mut buf).await?;
+    if len > MAX_FRAME {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
+    }
+    // Grow as bytes actually arrive instead of trusting the claimed length up front.
+    let mut buf = Vec::with_capacity(len.min(1 << 20));
+    (&mut *s).take(len as u64).read_to_end(&mut buf).await?;
+    if buf.len() != len {
+        return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "short frame"));
+    }
     Ok(buf)
 }
 

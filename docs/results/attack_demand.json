@@ -1,0 +1,46 @@
+{
+  "duration_ms": 120000,
+  "kind": "simulated (full nodes) + Monte Carlo of the routing function",
+  "rows": [
+    {
+      "attacker_net_per_fee_unit": -0.8515625,
+      "attacker_net_tokens": -27250,
+      "bonus": 50,
+      "burn": 0.1,
+      "coalition_gravity_share": 0.15,
+      "fake_jobs_settled": 32,
+      "fee": 1000.0,
+      "formula_return_per_fee_unit": -0.8574999999999999,
+      "max_safe_bonus_over_fee": 5.766666666666667,
+      "routed_back_to_coalition": 5,
+      "routing_mc_fraction_to_coalition": 0.15043
+    },
+    {
+      "attacker_net_per_fee_unit": -0.734,
+      "attacker_net_tokens": -36700,
+      "bonus": 50,
+      "burn": 0.1,
+      "coalition_gravity_share": 0.2,
+      "fake_jobs_settled": 50,
+      "fee": 1000.0,
+      "formula_return_per_fee_unit": -0.8099999999999999,
+      "max_safe_bonus_over_fee": 4.1,
+      "routed_back_to_coalition": 14,
+      "routing_mc_fraction_to_coalition": 0.200435
+    },
+    {
+      "attacker_net_per_fee_unit": -0.6088235294117647,
+      "attacker_net_tokens": -31050,
+      "bonus": 50,
+      "burn": 0.1,
+      "coalition_gravity_share": 0.33,
+      "fake_jobs_settled": 51,
+      "fee": 1000.0,
+      "formula_return_per_fee_unit": -0.6864999999999999,
+      "max_safe_bonus_over_fee": 2.1303030303030304,
+      "routed_back_to_coalition": 21,
+      "routing_mc_fraction_to_coalition": 0.330955
+    }
+  ],
+  "study": "faked demand: a coalition posts paid jobs to itself and hopes routing sends them back"
+}

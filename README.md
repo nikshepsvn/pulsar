@@ -3,9 +3,22 @@
 Research prototype of a low-latency L1 secured by useful GPU work (matrix multiplication).
 Local only: no token, no testnet, no mainnet, no real funds or keys.
 
-- `crates/pulsar-core` — slice-ticket puzzle: noise, commitments, slices, folds, verifier.
-- `crates/pulsar-metal` — Metal GPU miner for Apple Silicon.
-- `experiments/m0` — hardness attacks on slice tickets.
-- `docs/m0-verdict.md` — M0 results and verdict.
+| Path | What |
+|---|---|
+| `crates/pulsar-core` | Slice-ticket puzzle: noise, commitments, slices, folds, verifier |
+| `crates/pulsar-metal` | Metal GPU miner for Apple Silicon (`m0_gpu` benchmark) |
+| `crates/pulsar-crypto` | BLS signatures/VRF (blst), Pedersen line commitments with double-vote unmasking |
+| `crates/pulsar-node` | Node state machine, simulator, multi-process devnet, light client, benches, attack sims |
+| `experiments/m0` | Hardness attacks on slice tickets (numpy + Accelerate) |
+| `docs/m0-verdict.md` | Phase 1: GPU kernel, verification cost, attacks, verdict |
+| `docs/phase2-mvp.md` | Phase 2: devnet, what's real vs stubbed, benchmarks vs targets |
+| `docs/phase3-attacks.md` | Phase 3: attack simulations |
 
 Every number in `docs/` comes from a run in this repo; raw outputs are in `docs/results/`.
+
+```sh
+cargo test --workspace --release                       # 27 tests
+cargo build --release -p pulsar-node --bins
+./target/release/pulsar-devnet --n 7 --duration-s 150 --latency regions:10 --out-dir runs/devnet
+./target/release/pulsar-attacks consensus --out-dir runs
+```

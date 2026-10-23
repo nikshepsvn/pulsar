@@ -39,6 +39,8 @@ pub enum Behavior {
     Equivocate,
     /// As a juror, votes for the real checkpoint block and for a fake one.
     JurorDoubleVote,
+    /// As a juror, withholds the real vote and votes only for a fake block.
+    JurorFake,
 }
 
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
@@ -82,6 +84,8 @@ struct Sent {
 pub struct Node {
     pub id: ValidatorId,
     pub behavior: Behavior,
+    /// Fellow attackers (attack simulations only): equivocating leaders send them both blocks.
+    pub coalition: Vec<ValidatorId>,
     pub ident: Identity,
     pub params: ChainParams,
     pub ledger: Ledger,
@@ -101,6 +105,8 @@ pub struct Node {
     pub chain: Vec<(View, Hash, u64, u64)>,
     notarized_at: HashMap<Hash, u64>,
     deferred: Vec<Msg>,
+    deferred_seen: HashSet<Hash>,
+    deferred_per_kind: HashMap<&'static str, usize>,
     mempool: VecDeque<Tx>,
     mempool_seen: HashSet<Hash>,
     final_txs: HashSet<Hash>,
@@ -110,8 +116,8 @@ pub struct Node {
     pending_seals: Vec<Seal>,
     finalized_set: HashSet<Hash>,
     jury_seen: HashMap<u64, HashMap<Hash, JuryVote>>,
-    jury_tally: HashMap<(u64, Hash), u32>,
-    dark_final: BTreeMap<u64, Hash>,
+    pub jury_tally: HashMap<(u64, Hash), u32>,
+    pub dark_final: BTreeMap<u64, Hash>,
     next_checkpoint: u64,
     handoff_votes: HashMap<u64, BTreeMap<ValidatorId, HandoffVote>>,
     pub handoff_certs: BTreeMap<u64, HandoffCert>,
@@ -137,6 +143,7 @@ impl Node {
         let mut n = Node {
             id,
             behavior,
+            coalition: Vec::new(),
             ident: identity(id),
             params: genesis.params.clone(),
             ledger: Ledger::genesis(genesis),
@@ -155,6 +162,8 @@ impl Node {
             chain: vec![(0, gh, 0, 0)],
             notarized_at: HashMap::new(),
             deferred: Vec::new(),
+            deferred_seen: HashSet::new(),
+            deferred_per_kind: HashMap::new(),
             mempool: VecDeque::new(),
             mempool_seen: HashSet::new(),
             final_txs: HashSet::new(),
@@ -346,9 +355,17 @@ impl Node {
             // Conflicting twin: same height and view, different contents, sent to the other half.
             let twin = make(vec![], 1);
             let tsig = self.ident.key.sign(&twin.header.hash());
-            let n = self.committee(v).map(|c| c.members.clone()).unwrap_or_default();
-            for (i, m) in n.iter().enumerate() {
-                let (b, s) = if i % 2 == 0 { (block.clone(), sig) } else { (twin.clone(), tsig) };
+            // Fellow attackers get both blocks; honest members are split in two halves.
+            let members = self.committee(v).map(|c| c.members.clone()).unwrap_or_default();
+            let mut honest_seen = 0usize;
+            for m in &members {
+                if self.coalition.contains(&m.id) {
+                    out.push(Out::SendTo(m.id, Msg::Propose { block: block.clone(), sig }));
+                    out.push(Out::SendTo(m.id, Msg::Propose { block: twin.clone(), sig: tsig }));
+                    continue;
+                }
+                let (b, s) = if honest_seen % 2 == 0 { (block.clone(), sig) } else { (twin.clone(), tsig) };
+                honest_seen += 1;
                 out.push(Out::SendTo(m.id, Msg::Propose { block: b, sig: s }));
             }
             let mut q = VecDeque::new();
@@ -453,8 +470,30 @@ impl Node {
         }
         let sig = self.ident.key.sign(&vote_message(kind, v, &block));
         let vote = Vote { kind, view: v, block, voter: self.id, sig };
-        out.push(Out::Broadcast(Msg::Vote(vote.clone())));
+        match self.split_targets(v, &block, kind) {
+            Some(targets) => targets.into_iter().for_each(|to| out.push(Out::SendTo(to, Msg::Vote(vote.clone())))),
+            None => out.push(Out::Broadcast(Msg::Vote(vote.clone()))),
+        }
         queue.push_back(Msg::Vote(vote));
+    }
+
+    /// Byzantine coalitions keep the two halves apart: a vote for one of two conflicting
+    /// blocks goes only to the honest half that was shown that block, plus fellow attackers.
+    fn split_targets(&self, v: View, block: &Hash, kind: VoteKind) -> Option<Vec<ValidatorId>> {
+        if self.behavior != Behavior::Equivocate || kind == VoteKind::Nullify {
+            return None;
+        }
+        let mut twins: Vec<&Block> = self.proposals.get(&v)?.iter().filter_map(|h| self.blocks.get(h)).collect();
+        if twins.len() < 2 {
+            return None;
+        }
+        twins.sort_by_key(|b| b.header.time_ms);
+        let side = twins.iter().position(|b| b.header.hash() == *block)?;
+        let members = self.committee(v)?.members.clone();
+        let honest: Vec<ValidatorId> = members.iter().map(|m| m.id).filter(|id| !self.coalition.contains(id)).collect();
+        let mut targets: Vec<ValidatorId> = honest.into_iter().enumerate().filter(|(i, _)| i % 2 == side).map(|(_, id)| id).collect();
+        targets.extend(self.coalition.iter().copied().filter(|id| *id != self.id));
+        Some(targets)
     }
 
     // ---------------------------------------------------------------- votes & certs
@@ -529,6 +568,10 @@ impl Node {
         let v = cert.view;
         match cert.kind {
             VoteKind::Notarize => {
+                if self.behavior == Behavior::Equivocate && !self.sent.get(&v).map(|s| s.finalize.contains(&cert.block)).unwrap_or(false) {
+                    // A Byzantine voter finalizes every block it sees notarized.
+                    self.send_vote(VoteKind::Finalize, v, cert.block, out, queue);
+                }
                 if self.notarized.contains_key(&v) {
                     return;
                 }
@@ -541,8 +584,6 @@ impl Node {
                     }
                     self.enter_view(v + 1, out);
                     self.try_vote(v + 1, out, queue);
-                } else if self.behavior == Behavior::Equivocate {
-                    self.send_vote(VoteKind::Finalize, v, cert.block, out, queue);
                 }
             }
             VoteKind::Nullify => {
@@ -632,6 +673,8 @@ impl Node {
 
     fn after_finality(&mut self, out: &mut Vec<Out>) {
         let deferred = std::mem::take(&mut self.deferred);
+        self.deferred_seen.clear();
+        self.deferred_per_kind.clear();
         for m in deferred {
             self.handle(m, out);
         }
@@ -648,11 +691,29 @@ impl Node {
         }
     }
 
+    /// Defer only authentic, distinct messages, with a quota per message kind so one kind
+    /// of junk can't crowd out the others. Validator keys are fixed in this MVP, so votes and
+    /// proposals can be authenticated before their orbit's committee is known.
     fn defer(&mut self, m: Msg) {
-        const MAX_DEFERRED: usize = 20_000;
-        if self.deferred.len() < MAX_DEFERRED {
-            self.deferred.push(m);
+        const PER_KIND: usize = 5_000;
+        let authentic = match &m {
+            Msg::Vote(v) => self.ledger.validators.get(v.voter as usize).map(|val| bls::verify(&val.pk, &vote_message(v.kind, v.view, &v.block), &v.sig)).unwrap_or(false),
+            Msg::Propose { block, sig } => self.ledger.validators.get(block.header.proposer as usize).map(|val| bls::verify(&val.pk, &block.header.hash(), sig)).unwrap_or(false),
+            _ => true,
+        };
+        let kind = match &m {
+            Msg::Vote(_) => "vote",
+            Msg::Propose { .. } => "propose",
+            Msg::Cert(_) => "cert",
+            Msg::Jury(_) => "jury",
+            _ => "other",
+        };
+        let count = self.deferred_per_kind.entry(kind).or_default();
+        if !authentic || *count >= PER_KIND || !self.deferred_seen.insert(hash_of("pulsar v0 deferred", &[&encode(&m)])) {
+            return;
         }
+        *count += 1;
+        self.deferred.push(m);
     }
 
     // ---------------------------------------------------------------- mempool
@@ -770,10 +831,12 @@ impl Node {
             let cp = self.next_checkpoint;
             self.metrics.checkpoints.push(CheckpointRecord { checkpoint: cp, block_view: view, block_proposed_ms: proposed, spin_final_ms: self.now_ms, dark_final_ms: None });
             if let Some(seat) = self.seats.remove(&cp) {
-                let mut votes = vec![jury::vote(&seat, &block)];
-                if self.behavior == Behavior::JurorDoubleVote {
-                    votes.push(jury::vote(&seat, &hash_of("fake checkpoint block", &[&block])));
-                }
+                let fake = jury::vote(&seat, &hash_of("fake checkpoint block", &[&cp.to_le_bytes()]));
+                let votes = match self.behavior {
+                    Behavior::JurorDoubleVote => vec![jury::vote(&seat, &block), fake],
+                    Behavior::JurorFake => vec![fake],
+                    _ => vec![jury::vote(&seat, &block)],
+                };
                 for v in votes {
                     out.push(Out::Broadcast(Msg::Jury(v.clone())));
                     self.on_jury(v, out);
