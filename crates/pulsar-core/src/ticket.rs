@@ -6,7 +6,7 @@
 
 use crate::hash::{hash_parts, Hash32};
 use crate::matrix::{a_block, a_leaf_index, as_bytes, b_block, b_leaf_index, commit_a, commit_b};
-use crate::merkle::{leaf_hash, verify_path, MerkleTree};
+use crate::merkle::{leaf_hash, verify_path_exact, MerkleTree};
 use crate::noise::{a_prime_block, apply_noise_a, apply_noise_b, b_prime_block, full_noise, NoiseFactors};
 use crate::params::SliceParams;
 use crate::slice::{fold, score, slice_product, ticket_hash};
@@ -33,9 +33,19 @@ pub struct Ticket {
     pub b_path: Vec<Hash32>,
 }
 
+/// Raw inputs are 7-bit signed. Keeping them in range is what lets A+E and B+F fit an i8,
+/// so out-of-range entries are rejected rather than wrapped.
+pub const INPUT_MIN: i8 = -64;
+pub const INPUT_MAX: i8 = 63;
+
+pub fn inputs_in_range(block: &[i8]) -> bool {
+    block.iter().all(|v| (INPUT_MIN..=INPUT_MAX).contains(v))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum VerifyError {
     BadShape,
+    InputOutOfRange,
     IndexOutOfRange,
     BadOpeningA,
     BadOpeningB,
@@ -104,6 +114,9 @@ impl Ticket {
         }
         let b_path = paths.pop()?;
         let a_path = paths.pop()?;
+        if !cur.is_empty() {
+            return None; // trailing bytes: reject so one ticket has one encoding
+        }
         Some(Self { beacon, miner, root_a, root_b, i, j, l, a_block, b_block, a_path, b_path })
     }
 }
@@ -113,14 +126,18 @@ pub fn verify(t: &Ticket, p: &SliceParams, target: u64) -> Result<u64, VerifyErr
     if t.a_block.len() != p.t * p.r || t.b_block.len() != p.r * p.t {
         return Err(VerifyError::BadShape);
     }
+    if !inputs_in_range(&t.a_block) || !inputs_in_range(&t.b_block) {
+        return Err(VerifyError::InputOutOfRange);
+    }
     let (i, j, l) = (t.i as usize, t.j as usize, t.l as usize);
     if i >= p.row_blocks() || j >= p.row_blocks() || l >= p.chunks() {
         return Err(VerifyError::IndexOutOfRange);
     }
-    if !verify_path(&t.root_a, &leaf_hash(as_bytes(&t.a_block)), a_leaf_index(p, i, l), &t.a_path) {
+    let leaves = p.row_blocks() * p.chunks();
+    if !verify_path_exact(&t.root_a, &leaf_hash(as_bytes(&t.a_block)), a_leaf_index(p, i, l), &t.a_path, leaves) {
         return Err(VerifyError::BadOpeningA);
     }
-    if !verify_path(&t.root_b, &leaf_hash(as_bytes(&t.b_block)), b_leaf_index(p, l, j), &t.b_path) {
+    if !verify_path_exact(&t.root_b, &leaf_hash(as_bytes(&t.b_block)), b_leaf_index(p, l, j), &t.b_path, leaves) {
         return Err(VerifyError::BadOpeningB);
     }
     let seed = t.seed();
@@ -150,6 +167,7 @@ pub struct MinerJob {
 
 impl MinerJob {
     pub fn new(params: SliceParams, beacon: Hash32, miner: Hash32, a: Vec<i8>, b: Vec<i8>) -> Self {
+        assert!(inputs_in_range(&a) && inputs_in_range(&b), "miner inputs must lie in [-64, 63]");
         let tree_a = commit_a(&a, &params);
         let tree_b = commit_b(&b, &params);
         let seed = derive_seed(&beacon, &miner, &tree_a.root(), &tree_b.root());
@@ -216,6 +234,21 @@ mod tests {
         t.beacon[0] ^= 1;
         let honest = verify(&job.ticket(1, 1, 1), &job.params, u64::MAX).unwrap();
         assert_ne!(verify(&t, &job.params, u64::MAX).ok(), Some(honest));
+    }
+
+    #[test]
+    fn rejects_out_of_range_inputs_bad_paths_and_trailing_bytes() {
+        let job = small_job();
+        let mut t = job.ticket(1, 2, 1);
+        t.a_block[5] = -100;
+        assert_eq!(verify(&t, &job.params, u64::MAX), Err(VerifyError::InputOutOfRange));
+        let mut t = job.ticket(1, 2, 1);
+        t.b_path.pop();
+        assert_eq!(verify(&t, &job.params, u64::MAX), Err(VerifyError::BadOpeningB));
+        let t = job.ticket(1, 2, 1);
+        let mut bytes = t.to_bytes();
+        bytes.push(0);
+        assert!(Ticket::from_bytes(&bytes, &job.params).is_none());
     }
 
     #[test]

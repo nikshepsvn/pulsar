@@ -1,0 +1,17 @@
+[package]
+name = "pulsar-crypto"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "BLS signatures/VRF and Pedersen line commitments for Pulsar's committee and dark jury"
+
+[dependencies]
+blst = "0.3.17"
+curve25519-dalek = { version = "4.1", features = ["rand_core"] }
+blake3.workspace = true
+serde.workspace = true
+rand_core = "0.6"
+
+[dev-dependencies]
+rand.workspace = true
+rand_chacha.workspace = true
