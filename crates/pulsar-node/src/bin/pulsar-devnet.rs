@@ -89,9 +89,13 @@ async fn light_probe(port: u16, genesis: &pulsar_node::params::Genesis) -> serde
     let mut finality_ok = false;
     let mut inclusion_ok = None;
     if let Some((finals, _)) = light_request::<Vec<(Block, Cert)>>(port, &LightReq::Finals).await {
-        if let Some((b, c)) = finals.iter().find(|(b, _)| lc.history.contains_key(&genesis.params.orbit_of(b.header.view))) {
+        let trusted: Vec<&(Block, Cert)> = finals.iter().filter(|(b, _)| lc.history.contains_key(&genesis.params.orbit_of(b.header.view))).collect();
+        // Most blocks carry no transfer, so pick one that does; checking only the first trusted block left inclusion unchecked (null) whenever it was empty.
+        let is_transfer = |t: &Tx| matches!(t, Tx::Transfer { .. });
+        let probe = trusted.iter().find(|(b, _)| b.txs.iter().any(is_transfer)).or(trusted.first());
+        if let Some((b, c)) = probe {
             finality_ok = lc.verify_finality(&b.header, c);
-            if let Some((i, tx)) = b.txs.iter().enumerate().find(|(_, t)| matches!(t, Tx::Transfer { .. })) {
+            if let Some((i, tx)) = b.txs.iter().enumerate().find(|(_, t)| is_transfer(t)) {
                 inclusion_ok = Some(lc.verify_inclusion(&b.header, tx, i, b.txs.len(), &tx_proof(b, i)));
             }
         }
