@@ -106,7 +106,8 @@ pub struct Node {
     notarized_at: HashMap<Hash, u64>,
     deferred: Vec<Msg>,
     deferred_seen: HashSet<Hash>,
-    deferred_per_kind: HashMap<&'static str, usize>,
+    /// How many deferred messages each slot holds: (kind, view or checkpoint, sender).
+    deferred_slots: HashMap<(u8, u64, u64), usize>,
     mempool: VecDeque<Tx>,
     mempool_seen: HashSet<Hash>,
     final_txs: HashSet<Hash>,
@@ -163,7 +164,7 @@ impl Node {
             notarized_at: HashMap::new(),
             deferred: Vec::new(),
             deferred_seen: HashSet::new(),
-            deferred_per_kind: HashMap::new(),
+            deferred_slots: HashMap::new(),
             mempool: VecDeque::new(),
             mempool_seen: HashSet::new(),
             final_txs: HashSet::new(),
@@ -674,7 +675,7 @@ impl Node {
     fn after_finality(&mut self, out: &mut Vec<Out>) {
         let deferred = std::mem::take(&mut self.deferred);
         self.deferred_seen.clear();
-        self.deferred_per_kind.clear();
+        self.deferred_slots.clear();
         for m in deferred {
             self.handle(m, out);
         }
@@ -691,28 +692,40 @@ impl Node {
         }
     }
 
-    /// Defer only authentic, distinct messages, with a quota per message kind so one kind
-    /// of junk can't crowd out the others. Validator keys are fixed in this MVP, so votes and
-    /// proposals can be authenticated before their orbit's committee is known.
+    /// Defer only authentic, distinct messages, with a cap per slot so no single key can fill
+    /// the queue: one vote per (voter, view, kind), one proposal per (proposer, view), two
+    /// certificates per (view, kind), 3λ jury votes per checkpoint. Validator keys are fixed
+    /// in this MVP, so votes and proposals are authenticated before their committee is known.
     fn defer(&mut self, m: Msg) {
-        const PER_KIND: usize = 5_000;
-        let authentic = match &m {
-            Msg::Vote(v) => self.ledger.validators.get(v.voter as usize).map(|val| bls::verify(&val.pk, &vote_message(v.kind, v.view, &v.block), &v.sig)).unwrap_or(false),
-            Msg::Propose { block, sig } => self.ledger.validators.get(block.header.proposer as usize).map(|val| bls::verify(&val.pk, &block.header.hash(), sig)).unwrap_or(false),
-            _ => true,
+        const BACKSTOP: usize = 100_000;
+        let kind_code = |k: VoteKind| match k {
+            VoteKind::Notarize => 0u64,
+            VoteKind::Nullify => 1,
+            VoteKind::Finalize => 2,
         };
-        let kind = match &m {
-            Msg::Vote(_) => "vote",
-            Msg::Propose { .. } => "propose",
-            Msg::Cert(_) => "cert",
-            Msg::Jury(_) => "jury",
-            _ => "other",
+        let (slot, cap, authentic) = match &m {
+            Msg::Vote(v) => (
+                (1u8, v.view.saturating_mul(4) + kind_code(v.kind), v.voter as u64),
+                1,
+                self.ledger.validators.get(v.voter as usize).map(|val| bls::verify(&val.pk, &vote_message(v.kind, v.view, &v.block), &v.sig)).unwrap_or(false),
+            ),
+            Msg::Propose { block, sig } => (
+                (2u8, block.header.view, block.header.proposer as u64),
+                1,
+                self.ledger.validators.get(block.header.proposer as usize).map(|val| bls::verify(&val.pk, &block.header.hash(), sig)).unwrap_or(false),
+            ),
+            Msg::Cert(c) => ((3u8, c.view.saturating_mul(4) + kind_code(c.kind), 0), 2, true),
+            Msg::Jury(j) => ((4u8, j.checkpoint, 0), (self.params.jury_lambda * 3.0) as usize, true),
+            _ => ((5u8, 0, 0), 0, false),
         };
-        let count = self.deferred_per_kind.entry(kind).or_default();
-        if !authentic || *count >= PER_KIND || !self.deferred_seen.insert(hash_of("pulsar v0 deferred", &[&encode(&m)])) {
+        if !authentic || self.deferred.len() >= BACKSTOP {
             return;
         }
-        *count += 1;
+        let used = self.deferred_slots.entry(slot).or_default();
+        if *used >= cap || !self.deferred_seen.insert(hash_of("pulsar v0 deferred", &[&encode(&m)])) {
+            return;
+        }
+        *used += 1;
         self.deferred.push(m);
     }
 
