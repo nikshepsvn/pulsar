@@ -1,0 +1,112 @@
+{
+  "n": 2048,
+  "t": 64,
+  "r": 256,
+  "blas": "numpy+Accelerate float64",
+  "attacks": [
+    {
+      "attack": "A: linear-sketch fold",
+      "slices": 8192,
+      "attack_equals_honest": true,
+      "honest_s": 0.06323716696351767,
+      "attack_s": 0.005424082977697253,
+      "speedup": 11.658591364390308,
+      "mac_ratio_attack_over_honest": 0.001220703125,
+      "xor_fold_bit0_predicted_fraction": 1.0,
+      "xor_fold_bit1_predicted_fraction": 0.490234375,
+      "verdict": "BROKEN for linear or XOR folds; Pulsar's fold scrambles every entry (fmix32) first"
+    },
+    {
+      "attack": "B: zero-input low-rank (pure mining)",
+      "layout": "RandomSparse s=r (Pearl-like layout)",
+      "s": 256,
+      "attack_equals_honest": true,
+      "inner_width_used": 224.625,
+      "mac_ratio_attack_over_honest": 0.87744140625,
+      "honest_s": 0.07291095901746303,
+      "attack_s": 0.10599487496074289,
+      "wall_ratio_attack_over_honest": 1.4537577942892765,
+      "core_gemm_honest_s": 0.052998833009041846,
+      "core_gemm_attack_s": 0.047642917023040354,
+      "core_ratio_attack_over_honest": 0.8989427562473358,
+      "verdict": "BROKEN: cheaper than honest"
+    },
+    {
+      "attack": "B: zero-input low-rank (pure mining)",
+      "layout": "RandomSparse s=r/4 (rank below depth)",
+      "s": 64,
+      "attack_equals_honest": true,
+      "inner_width_used": 64.0,
+      "mac_ratio_attack_over_honest": 0.25,
+      "honest_s": 0.06905791698955,
+      "attack_s": 0.044113583979196846,
+      "wall_ratio_attack_over_honest": 0.638791117691433,
+      "core_gemm_honest_s": 0.05303249997086823,
+      "core_gemm_attack_s": 0.01678487507160753,
+      "core_ratio_attack_over_honest": 0.3165016750262157,
+      "verdict": "BROKEN: cheaper than honest"
+    },
+    {
+      "attack": "B: zero-input low-rank (pure mining)",
+      "layout": "PermCycle s=r",
+      "s": 256,
+      "attack_equals_honest": true,
+      "inner_width_used": 255.0,
+      "mac_ratio_attack_over_honest": 0.99609375,
+      "honest_s": 0.0724321249872446,
+      "attack_s": 0.07178245799150318,
+      "wall_ratio_attack_over_honest": 0.9910306787788452,
+      "core_gemm_honest_s": 0.053082291036844254,
+      "core_gemm_attack_s": 0.052662250003777444,
+      "core_ratio_attack_over_honest": 0.9920869837216472,
+      "verdict": "negligible: one rank short (1/r)"
+    },
+    {
+      "attack": "B: zero-input low-rank (pure mining)",
+      "layout": "PermPath s=r+1 (Pulsar design)",
+      "s": 257,
+      "attack_equals_honest": true,
+      "inner_width_used": 257.0,
+      "mac_ratio_attack_over_honest": 1.00390625,
+      "honest_s": 0.07236462493892759,
+      "attack_s": 0.12031849997583777,
+      "wall_ratio_attack_over_honest": 1.6626701247658098,
+      "core_gemm_honest_s": 0.05352750001475215,
+      "core_gemm_attack_s": 0.049227791954763234,
+      "core_ratio_attack_over_honest": 0.9196729146923746,
+      "verdict": "holds: no cheaper than honest"
+    },
+    {
+      "attack": "D: sparse outer noise factor, B = 0",
+      "core_gemm_honest_s": 0.05337637499906123,
+      "core_gemm_attack_s": 0.006703624967485666,
+      "gather_s": 0.05776504206005484,
+      "core_ratio_attack_over_honest": 1.2078127641428322,
+      "attack_equals_honest": true,
+      "mac_ratio_attack_over_honest": 0.12939453125,
+      "honest_s": 0.060499625047668815,
+      "attack_s": 0.06534120894502848,
+      "wall_ratio_attack_over_honest": 1.0800266760917094,
+      "verdict": "BROKEN for that layout; Pulsar's outer factors (E_L, F_R) are dense"
+    },
+    {
+      "attack": "C: reuse work across seeds",
+      "attack_equals_honest": true,
+      "mac_ratio_attack_over_honest": 2.0,
+      "fresh_s": 0.05338504200335592,
+      "update_s": 0.12757870904169977,
+      "wall_ratio_attack_over_honest": 2.389783809361428,
+      "core_ratio_attack_over_honest": 2.0317204612336774,
+      "verdict": "holds: updating old work costs about 2x computing fresh"
+    },
+    {
+      "attack": "E: both inputs zero (pure mining), final layout",
+      "el_block_rank_min_over_2000_seeds": 64,
+      "chunk_noise_rank_min": 256,
+      "chunk_noise_rank_max": 256,
+      "best_known_mac_ratio": 1.0,
+      "honest_s": 0.07323920808266848,
+      "verdict": "holds: best factorization is n\u00d7r\u00b7r\u00d7n, the honest shape"
+    }
+  ]
+}

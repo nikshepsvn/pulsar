@@ -1,0 +1,13 @@
+[package]
+name = "pulsar-metal"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Metal GPU miner for Pulsar slice tickets (Apple Silicon)"
+
+[dependencies]
+pulsar-core = { path = "../pulsar-core" }
+metal = "0.33"
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
