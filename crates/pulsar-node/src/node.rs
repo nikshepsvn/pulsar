@@ -106,8 +106,10 @@ pub struct Node {
     notarized_at: HashMap<Hash, u64>,
     deferred: Vec<Msg>,
     deferred_seen: HashSet<Hash>,
-    /// How many deferred messages each slot holds: (kind, view or checkpoint, sender).
+    /// Occupied deferral slots: (kind, view or checkpoint, sender / block / nullifier).
     deferred_slots: HashMap<(u8, u64, u64), usize>,
+    /// Deferred messages per (kind, view or checkpoint), for the per-group cap.
+    deferred_groups: HashMap<(u8, u64), usize>,
     mempool: VecDeque<Tx>,
     mempool_seen: HashSet<Hash>,
     final_txs: HashSet<Hash>,
@@ -165,6 +167,7 @@ impl Node {
             deferred: Vec::new(),
             deferred_seen: HashSet::new(),
             deferred_slots: HashMap::new(),
+            deferred_groups: HashMap::new(),
             mempool: VecDeque::new(),
             mempool_seen: HashSet::new(),
             final_txs: HashSet::new(),
@@ -676,6 +679,7 @@ impl Node {
         let deferred = std::mem::take(&mut self.deferred);
         self.deferred_seen.clear();
         self.deferred_slots.clear();
+        self.deferred_groups.clear();
         for m in deferred {
             self.handle(m, out);
         }
@@ -692,40 +696,45 @@ impl Node {
         }
     }
 
-    /// Defer only authentic, distinct messages, with a cap per slot so no single key can fill
-    /// the queue: one vote per (voter, view, kind), one proposal per (proposer, view), two
-    /// certificates per (view, kind), 3λ jury votes per checkpoint. Validator keys are fixed
-    /// in this MVP, so votes and proposals are authenticated before their committee is known.
+    /// Defer only authentic, distinct messages, with caps that no single key or junk stream
+    /// can exhaust. Votes and proposals are authenticated against the fixed validator keys
+    /// (one per sender per slot). Certificates are keyed by block and jury votes by seat
+    /// nullifier, so junk can't squat the real entry; a per-view (or per-checkpoint) total cap
+    /// bounds memory. Certificates can also be rebuilt from deferred votes.
     fn defer(&mut self, m: Msg) {
         const BACKSTOP: usize = 100_000;
+        let prefix = |h: &Hash| u64::from_le_bytes(h[..8].try_into().unwrap());
         let kind_code = |k: VoteKind| match k {
             VoteKind::Notarize => 0u64,
             VoteKind::Nullify => 1,
             VoteKind::Finalize => 2,
         };
-        let (slot, cap, authentic) = match &m {
-            Msg::Vote(v) => (
-                (1u8, v.view.saturating_mul(4) + kind_code(v.kind), v.voter as u64),
-                1,
-                self.ledger.validators.get(v.voter as usize).map(|val| bls::verify(&val.pk, &vote_message(v.kind, v.view, &v.block), &v.sig)).unwrap_or(false),
-            ),
-            Msg::Propose { block, sig } => (
-                (2u8, block.header.view, block.header.proposer as u64),
-                1,
-                self.ledger.validators.get(block.header.proposer as usize).map(|val| bls::verify(&val.pk, &block.header.hash(), sig)).unwrap_or(false),
-            ),
-            Msg::Cert(c) => ((3u8, c.view.saturating_mul(4) + kind_code(c.kind), 0), 2, true),
-            Msg::Jury(j) => ((4u8, j.checkpoint, 0), (self.params.jury_lambda * 3.0) as usize, true),
-            _ => ((5u8, 0, 0), 0, false),
+        let (slot, group, group_cap, authentic) = match &m {
+            Msg::Vote(v) => {
+                let key = v.view.saturating_mul(4) + kind_code(v.kind);
+                let ok = self.ledger.validators.get(v.voter as usize).map(|val| bls::verify(&val.pk, &vote_message(v.kind, v.view, &v.block), &v.sig)).unwrap_or(false);
+                ((1u8, key, v.voter as u64), (1u8, key), self.ledger.validators.len(), ok)
+            }
+            Msg::Propose { block, sig } => {
+                let ok = self.ledger.validators.get(block.header.proposer as usize).map(|val| bls::verify(&val.pk, &block.header.hash(), sig)).unwrap_or(false);
+                ((2u8, block.header.view, block.header.proposer as u64), (2u8, block.header.view), self.ledger.validators.len(), ok)
+            }
+            Msg::Cert(c) => {
+                let key = c.view.saturating_mul(4) + kind_code(c.kind);
+                ((3u8, key, prefix(&c.block)), (3u8, key), 16, true)
+            }
+            Msg::Jury(j) => ((4u8, j.checkpoint, prefix(&j.nullifier)), (4u8, j.checkpoint), (self.params.jury_lambda * 20.0) as usize + 100, true),
+            _ => ((5u8, 0, 0), (5u8, 0), 0, false),
         };
-        if !authentic || self.deferred.len() >= BACKSTOP {
+        if !authentic || self.deferred.len() >= BACKSTOP || self.deferred_slots.contains_key(&slot) {
             return;
         }
-        let used = self.deferred_slots.entry(slot).or_default();
-        if *used >= cap || !self.deferred_seen.insert(hash_of("pulsar v0 deferred", &[&encode(&m)])) {
+        let in_group = self.deferred_groups.entry(group).or_default();
+        if *in_group >= group_cap || !self.deferred_seen.insert(hash_of("pulsar v0 deferred", &[&encode(&m)])) {
             return;
         }
-        *used += 1;
+        *in_group += 1;
+        self.deferred_slots.insert(slot, 1);
         self.deferred.push(m);
     }
 

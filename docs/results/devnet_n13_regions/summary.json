@@ -1,38 +1,38 @@
 {
-  "checkpoints_dark_final": 494,
-  "checkpoints_total": 637,
+  "checkpoints_dark_final": 390,
+  "checkpoints_total": 546,
   "dark_finality_ms": {
-    "count": 494,
-    "max": 1686,
-    "p50": 548,
-    "p90": 989,
-    "p99": 1483
+    "count": 390,
+    "max": 1130,
+    "p50": 697,
+    "p90": 884,
+    "p99": 1036
   },
   "final_heights": [
-    739,
-    739,
-    739,
-    739,
-    738,
-    739,
-    739,
-    739,
-    739,
-    739,
-    739,
-    739,
-    739
+    638,
+    638,
+    638,
+    638,
+    638,
+    638,
+    639,
+    638,
+    638,
+    638,
+    638,
+    638,
+    638
   ],
   "finality_ms": {
-    "count": 9606,
-    "max": 1536,
-    "p50": 254,
-    "p90": 390,
+    "count": 8295,
+    "max": 1136,
+    "p50": 309,
+    "p90": 404,
     "p99": 630
   },
   "height_disagreements": 0,
-  "jobs_routed": 69,
-  "jobs_settled": 69,
+  "jobs_routed": 86,
+  "jobs_settled": 86,
   "light_client": {
     "finality_cert_verified": true,
     "handoff_bytes_each": [
@@ -47,25 +47,25 @@
     "payment_inclusion_verified": true,
     "ticket_samples": [
       {
-        "check_us": 500,
+        "check_us": 546,
         "ok": true,
         "orbit": 0,
-        "wire_bytes": 33390
+        "wire_bytes": 33422
       },
       {
-        "check_us": 737,
+        "check_us": 1806,
         "ok": true,
         "orbit": 1,
-        "wire_bytes": 33390
+        "wire_bytes": 33422
       },
       {
-        "check_us": 486,
+        "check_us": 509,
         "ok": true,
         "orbit": 2,
         "wire_bytes": 33358
       },
       {
-        "check_us": 675,
+        "check_us": 491,
         "ok": true,
         "orbit": 3,
         "wire_bytes": 33358
@@ -75,20 +75,20 @@
   },
   "nodes_reporting": 13,
   "notarize_ms": {
-    "count": 9606,
-    "max": 1370,
-    "p50": 168,
-    "p90": 258,
-    "p99": 442
+    "count": 8295,
+    "max": 1014,
+    "p50": 200,
+    "p90": 277,
+    "p99": 489
   },
   "nullified_views": 0,
   "orbits_started": 4,
   "slashes": 0,
   "tx_latency_ms": {
-    "count": 4150,
-    "max": 2028,
-    "p50": 434,
-    "p90": 686,
-    "p99": 1214
+    "count": 4202,
+    "max": 1525,
+    "p50": 509,
+    "p90": 669,
+    "p99": 1122
   }
 }
