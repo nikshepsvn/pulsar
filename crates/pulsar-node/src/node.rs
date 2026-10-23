@@ -545,10 +545,10 @@ impl Node {
     }
 
     fn on_cert(&mut self, cert: Cert, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
-        let Some(c) = self.committee(cert.view).cloned() else {
-            self.defer_view(cert.view, Msg::Cert(cert));
-            return;
-        };
+        // A certificate for an orbit whose committee isn't known yet can't be checked, so it
+        // is dropped, not queued: the same certificate is rebuilt later from the deferred,
+        // individually authenticated votes.
+        let Some(c) = self.committee(cert.view).cloned() else { return };
         if self.relayed.contains(&(cert.view, cert.kind, cert.block)) {
             return;
         }
@@ -696,11 +696,9 @@ impl Node {
         }
     }
 
-    /// Defer only authentic, distinct messages, with caps that no single key or junk stream
-    /// can exhaust. Votes and proposals are authenticated against the fixed validator keys
-    /// (one per sender per slot). Certificates are keyed by block and jury votes by seat
-    /// nullifier, so junk can't squat the real entry; a per-view (or per-checkpoint) total cap
-    /// bounds memory. Certificates can also be rebuilt from deferred votes.
+    /// Defer only authenticated messages: votes and proposals, checked against the fixed
+    /// validator keys, one per sender per slot, with a per-view cap and a global backstop.
+    /// Anything that can't be authenticated yet (certificates, jury votes) is not deferred.
     fn defer(&mut self, m: Msg) {
         const BACKSTOP: usize = 100_000;
         let prefix = |h: &Hash| u64::from_le_bytes(h[..8].try_into().unwrap());
@@ -719,11 +717,6 @@ impl Node {
                 let ok = self.ledger.validators.get(block.header.proposer as usize).map(|val| bls::verify(&val.pk, &block.header.hash(), sig)).unwrap_or(false);
                 ((2u8, block.header.view, block.header.proposer as u64), (2u8, block.header.view), self.ledger.validators.len(), ok)
             }
-            Msg::Cert(c) => {
-                let key = c.view.saturating_mul(4) + kind_code(c.kind);
-                ((3u8, key, prefix(&c.block)), (3u8, key), 16, true)
-            }
-            Msg::Jury(j) => ((4u8, j.checkpoint, prefix(&j.nullifier)), (4u8, j.checkpoint), (self.params.jury_lambda * 20.0) as usize + 100, true),
             _ => ((5u8, 0, 0), (5u8, 0), 0, false),
         };
         if !authentic || self.deferred.len() >= BACKSTOP || self.deferred_slots.contains_key(&slot) {
@@ -869,14 +862,10 @@ impl Node {
     }
 
     fn on_jury(&mut self, v: JuryVote, out: &mut Vec<Out>) {
-        let Some(seal) = self.ledger.seals.get(&v.nullifier).cloned() else {
-            // The seal may still be on its way to finality; keep only votes near the present.
-            let window = self.params.checkpoints_per_orbit().saturating_mul(2);
-            if v.checkpoint.saturating_add(20) >= self.next_checkpoint && v.checkpoint <= self.next_checkpoint.saturating_add(window) {
-                self.defer(Msg::Jury(v));
-            }
-            return;
-        };
+        // Seals land an orbit before their checkpoint, so a vote for an unknown seal comes
+        // from a node we can't check against yet; it is dropped rather than queued, so junk
+        // nullifiers can't squat on the queue. A lagging node may miss some jury votes.
+        let Some(seal) = self.ledger.seals.get(&v.nullifier).cloned() else { return };
         let Some(seats) = jury::verify_vote(&v, &seal, &self.params) else { return };
         let seen = self.jury_seen.entry(v.checkpoint).or_default();
         if let Some(prev) = seen.get(&v.nullifier) {
