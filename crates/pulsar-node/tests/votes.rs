@@ -84,22 +84,62 @@ fn timeout_rearmed_at(outs: &[Out]) -> Option<u64> {
     })
 }
 
+fn nullify_votes(view: View, voters: &[u16]) -> Vec<Msg> {
+    voters
+        .iter()
+        .map(|&i| {
+            let sig = identity(i).key.sign(&vote_message(VoteKind::Nullify, view, &[0; 32]));
+            Msg::Vote(Vote { kind: VoteKind::Nullify, view, block: [0; 32], voter: i, sig })
+        })
+        .collect()
+}
+
+fn proposal_of(outs: Vec<Out>) -> Msg {
+    outs.into_iter()
+        .find_map(|o| match o {
+            Out::Broadcast(m @ Msg::Propose { .. }) => Some(m),
+            _ => None,
+        })
+        .expect("the leader proposes")
+}
+
 #[test]
-fn the_timeout_grows_only_after_a_view_this_node_voted_for() {
+fn the_timeout_grows_only_when_views_it_voted_for_fail_back_to_back() {
     let g = devnet_genesis(ChainParams::devnet(), 4, 0, |_| 10_000);
     let base = g.params.view_timeout_ms;
     let mut nodes: Vec<Node> = (0..4).map(|i| Node::new(i, &g, Behavior::Honest)).collect();
-    let leader = nodes[0].leader(1).unwrap() as usize;
-    let at = g.params.min_block_ms;
-    nodes[leader].start(0);
-    let proposal = nodes[leader].on_timer(at, TimerKind::Propose(1)).into_iter().find(|o| matches!(o, Out::Broadcast(Msg::Propose { .. })));
-    let Some(Out::Broadcast(proposal)) = proposal else { panic!("the leader proposes") };
-    let (silent, voter) = ((leader + 1) % 4, (leader + 2) % 4);
-    // No proposal ever came: the leader is at fault, not the network.
-    nodes[silent].start(0);
-    assert_eq!(timeout_rearmed_at(&nodes[silent].on_timer(base, TimerKind::ViewTimeout(1))), Some(2 * base));
-    // It voted, yet no quorum formed in time: wait twice as long from now on.
-    nodes[voter].start(0);
-    nodes[voter].on_message(at + 1, proposal);
-    assert_eq!(timeout_rearmed_at(&nodes[voter].on_timer(base, TimerKind::ViewTimeout(1))), Some(3 * base));
+    nodes.iter_mut().for_each(|n| {
+        n.start(0);
+    });
+    let (l1, l2) = (nodes[0].leader(1).unwrap() as usize, nodes[0].leader(2).unwrap() as usize);
+    // The voter sees every proposal; the observer sees none.
+    let voter = (0..4).find(|i| *i != l1 && *i != l2).unwrap();
+    let observer = (0..4).find(|i| *i != l1 && *i != l2 && *i != voter).unwrap_or(l1);
+    let p1 = proposal_of(nodes[l1].on_timer(g.params.min_block_ms, TimerKind::Propose(1)));
+    nodes[voter].on_message(g.params.min_block_ms + 1, p1);
+    // One failed view, even one it voted for, could be staged by its leader: no change.
+    for i in [voter, observer] {
+        assert_eq!(timeout_rearmed_at(&nodes[i].on_timer(base, TimerKind::ViewTimeout(1))), Some(2 * base));
+    }
+    // View 1 is nullified everywhere; view 2 fails too.
+    let t = base + 10;
+    for n in nodes.iter_mut() {
+        nullify_votes(1, &[0, 1, 2, 3]).into_iter().for_each(|m| {
+            n.on_message(t, m);
+        });
+    }
+    let p2 = proposal_of(nodes[l2].on_timer(t + g.params.min_block_ms, TimerKind::Propose(2)));
+    if voter != l2 {
+        nodes[voter].on_message(t + g.params.min_block_ms + 1, p2);
+    }
+    let fire = |n: &mut Node| {
+        n.on_timer(t + base, TimerKind::ViewTimeout(2)).iter().find_map(|o| match o {
+            Out::Timer { at_ms, kind: TimerKind::ViewTimeout(2) } => Some(*at_ms - (t + base)),
+            _ => None,
+        })
+    };
+    // Back to back, and it voted: the network may be slow, so wait twice as long.
+    assert_eq!(fire(&mut nodes[voter]), Some(2 * base));
+    // Back to back with no proposal seen says nothing about the network.
+    assert_eq!(fire(&mut nodes[observer]), Some(base));
 }

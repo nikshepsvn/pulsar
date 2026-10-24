@@ -34,7 +34,8 @@ pub struct ChainParams {
     /// Counted in blocks, not time, so a stall can't refund a job its server never saw.
     pub job_timeout_blocks: u64,
     /// Base view timeout. A node doubles it (up to 8×) when a view it voted for fails to
-    /// certify in time and trims it 10% per notarized view, so it outgrows an unknown delay.
+    /// certify in time right after another failed view, and trims it 10% per notarized
+    /// view, so it outgrows an unknown delay.
     pub view_timeout_ms: u64,
     /// Checkpoints a leader stays benched after a view it led was skipped (leader
     /// reputation), doubled for each further strike until it next leads a finalized block.

@@ -7,8 +7,8 @@
 //! Three liveness rules sit on top, none of which safety depends on:
 //!   - a view whose notarize votes leave no block a quorum is nullified at once;
 //!   - leaders whose views were skipped are benched by the ledger (leader reputation);
-//!   - the timeout doubles when a view this node voted for fails to certify in time, and
-//!     shrinks as views succeed again.
+//!   - the timeout doubles when a view this node voted for fails to certify in time right
+//!     after another failed view, and shrinks as views succeed again.
 
 use crate::jury::{self, SeatSecret};
 use crate::ledger::{Committee, JobStatus, Ledger, LedgerEvent};
@@ -145,8 +145,10 @@ pub struct Node {
     served_jobs: HashSet<Hash>,
     pub metrics: Metrics,
     pub now_ms: u64,
-    /// Current view timeout (see `ChainParams::view_timeout_ms`).
+    /// Current view timeout (see `ChainParams::view_timeout_ms`), and how many views in a row
+    /// this node has timed out on since the last notarization.
     timeout_ms: u64,
+    failed_in_row: u32,
 }
 
 fn genesis_header() -> Header {
@@ -206,6 +208,7 @@ impl Node {
             metrics: Metrics::default(),
             now_ms: 0,
             timeout_ms: genesis.params.view_timeout_ms,
+            failed_in_row: 0,
         };
         n.draw_seats_for(1);
         n
@@ -345,12 +348,17 @@ impl Node {
         if self.view != v || self.notarized.contains_key(&v) {
             return;
         }
-        // A view this node voted for still didn't certify in time: the network may be
-        // slower than the timeout assumes, so wait longer from now on. A view with no
-        // proposal says nothing about the network (its leader is benched instead).
+        // A view this node voted for didn't certify in time, right after another failed
+        // view: the network may be slower than the timeout assumes, so wait longer. One
+        // failure is not enough, because a faulty leader can stage it in its own view (a
+        // prompt proposal to too few voters); it would need back-to-back slots. A view with
+        // no proposal says nothing about the network: its leader is benched instead.
         let s = self.sent.get(&v);
-        if s.is_some_and(|s| !s.nullify && !s.notarize.is_empty()) {
-            self.timeout_ms = (self.timeout_ms * 2).min(self.params.view_timeout_ms * 8);
+        if !s.is_some_and(|s| s.nullify) {
+            if self.failed_in_row > 0 && s.is_some_and(|s| !s.notarize.is_empty()) {
+                self.timeout_ms = (self.timeout_ms * 2).min(self.params.view_timeout_ms * 8);
+            }
+            self.failed_in_row += 1;
         }
         let mut queue = VecDeque::new();
         self.send_vote(VoteKind::Nullify, v, [0; 32], out, &mut queue);
@@ -715,6 +723,7 @@ impl Node {
                 self.notarized.insert(v, (cert.block, cert.clone()));
                 if v >= self.view {
                     self.timeout_ms = (self.timeout_ms * 9 / 10).max(self.params.view_timeout_ms);
+                    self.failed_in_row = 0;
                     let s = self.sent.entry(v).or_default();
                     if !s.nullify && !s.finalize.contains(&cert.block) {
                         self.send_vote(VoteKind::Finalize, v, cert.block, out, queue);
