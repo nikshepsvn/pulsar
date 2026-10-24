@@ -1,0 +1,144 @@
+{
+  "correction": "fused: L.R subtracted inside the mine kernel; L, R built on the GPU",
+  "correction_prep_cpu_ms": 0.176167,
+  "correction_prep_ms": 7.732084,
+  "correction_theoretical_macs_fraction": 0.0703125,
+  "cpu_prep_s": 0.146360708,
+  "device": "Apple M3",
+  "gemm_baseline_ms": 507.536459,
+  "gemm_tmacs": 1.0831848710360332,
+  "gpu_cpu_score_mismatches_of_64": 0,
+  "iters": 6,
+  "min_of_samples": {
+    "gemm_ms": 448.67787500000003,
+    "mine_ms": 472.06575,
+    "mine_with_product_ms": 483.046792,
+    "noise_apply_ms": 13.239458,
+    "overhead_incl_noise_vs_gemm": 0.10610814050057615,
+    "overhead_mine_vs_gemm": 0.07660042742245765,
+    "overhead_useful_vs_gemm": 0.23993122905826358,
+    "useful_pipeline_ms": 556.329709
+  },
+  "mine_ms": 475.804334,
+  "mine_tmacs": 1.1554241409831294,
+  "mine_with_product_ms": 487.174167,
+  "noise_apply_ms": 13.557375,
+  "overhead_incl_noise_vs_gemm": -0.013407740230933718,
+  "overhead_mine_vs_gemm": -0.0401198606305444,
+  "overhead_useful_vs_gemm": 0.10240421762488583,
+  "params": {
+    "n": 8192,
+    "noise": "PermPath",
+    "r": 256,
+    "s": 288,
+    "t": 64
+  },
+  "samples": {
+    "gemm_ms": [
+      513.831375,
+      453.357166,
+      448.67787500000003,
+      454.054709,
+      507.536459,
+      549.7479589999999
+    ],
+    "mine_ms": [
+      472.06575,
+      477.374792,
+      474.024334,
+      472.68275,
+      481.91233300000005,
+      475.804334
+    ],
+    "mine_with_product_ms": [
+      507.89279099999993,
+      483.20141700000005,
+      483.046792,
+      488.19654099999997,
+      484.262291,
+      487.174167
+    ],
+    "noise_apply_ms": [
+      28.201125,
+      13.557375,
+      13.339875,
+      13.239458,
+      13.371667,
+      14.211209
+    ],
+    "useful_pipeline_ms": [
+      556.329709,
+      556.874958,
+      559.002001,
+      564.772458,
+      559.510333,
+      571.7895
+    ]
+  },
+  "slices_per_s": 1101898.3278113646,
+  "telescoped": {
+    "depth_total": 8768.0,
+    "floor_vs_known_product_miner": 1.0339622641509434,
+    "kernel_ms": 545.222958,
+    "pipeline_ms": 585.471041,
+    "prep_ms": 25.063166000000002,
+    "product_mismatches_of_256": 0,
+    "pure_pipeline_ms": 490.932167,
+    "ratios_best_samples": {
+      "per_depth_vs_pure_mining": 1.1081435323079534,
+      "today_useful_vs_pure": 1.1448945939099782,
+      "vs_known_product_miner": 1.0481198985947666
+    },
+    "ratios_kernel_only_median": {
+      "per_depth_vs_pure_mining": 1.0706194858159033,
+      "today_useful_vs_pure": 1.1330029393973533,
+      "vs_known_product_miner": 1.0566672562978283
+    },
+    "ratios_median": {
+      "per_depth_vs_pure_mining": 1.1142261121513013,
+      "today_useful_vs_pure": 1.139689697701149,
+      "vs_known_product_miner": 1.0455927621042724
+    },
+    "samples": {
+      "pure_ms": [
+        500.266875,
+        490.932167,
+        487.364209,
+        485.922208,
+        495.284,
+        490.015543
+      ],
+      "skip_last_ms": [
+        556.6658759999999,
+        549.8729999999999,
+        563.182083,
+        554.2724989999999,
+        559.9417500000001,
+        562.804957
+      ],
+      "telescoped_ms": [
+        589.325917,
+        576.332833,
+        578.899166,
+        588.1365,
+        579.828833,
+        585.471041
+      ]
+    },
+    "skip_last_pipeline_ms": 559.9417500000001
+  },
+  "ticket_bytes": {
+    "max": 33686,
+    "min": 33686
+  },
+  "useful_mine_ms": 539.087709,
+  "useful_pipeline_ms": 559.510333,
+  "useful_product_mismatches_of_256": 0,
+  "verify_us": {
+    "mean": 231.19584000000003,
+    "p50": 233.0,
+    "p90": 242.333,
+    "p99": 244.87499999999997,
+    "samples": 50
+  }
+}

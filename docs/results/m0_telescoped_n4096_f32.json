@@ -1,0 +1,160 @@
+{
+  "correction": "fused: L.R subtracted inside the mine kernel; L, R built on the GPU",
+  "correction_prep_cpu_ms": 0.12445800000000001,
+  "correction_prep_ms": 3.52175,
+  "correction_theoretical_macs_fraction": 0.140625,
+  "cpu_prep_s": 0.036027958,
+  "device": "Apple M3",
+  "gemm_baseline_ms": 58.7815,
+  "gemm_tmacs": 1.1690664024565551,
+  "gpu_cpu_score_mismatches_of_64": 0,
+  "iters": 8,
+  "min_of_samples": {
+    "gemm_ms": 56.910833000000004,
+    "mine_ms": 58.681833000000005,
+    "mine_with_product_ms": 60.33625,
+    "noise_apply_ms": 3.391209,
+    "overhead_incl_noise_vs_gemm": 0.11977730144979604,
+    "overhead_mine_vs_gemm": 0.060189191045578294,
+    "overhead_useful_vs_gemm": 0.38380364244536724,
+    "useful_pipeline_ms": 78.75341800000001
+  },
+  "mine_ms": 61.2455,
+  "mine_tmacs": 1.1220330756708654,
+  "mine_with_product_ms": 62.1205,
+  "noise_apply_ms": 4.092250000000001,
+  "overhead_incl_noise_vs_gemm": 0.12642157821763655,
+  "overhead_mine_vs_gemm": 0.05680358616231307,
+  "overhead_useful_vs_gemm": 0.41614140503389674,
+  "params": {
+    "n": 4096,
+    "noise": "PermPath",
+    "r": 256,
+    "s": 288,
+    "t": 64
+  },
+  "samples": {
+    "gemm_ms": [
+      57.148542,
+      58.13675,
+      58.219458,
+      56.910833000000004,
+      58.7815,
+      61.614291,
+      66.80316599999999,
+      113.34483300000001
+    ],
+    "mine_ms": [
+      63.837624999999996,
+      59.212250000000004,
+      58.681833000000005,
+      58.914583,
+      61.2455,
+      59.863917,
+      61.964541999999994,
+      416.287833
+    ],
+    "mine_with_product_ms": [
+      60.33625,
+      60.55025,
+      61.11158399999999,
+      61.440374999999996,
+      62.1205,
+      65.1325,
+      65.873208,
+      86.10808300000001
+    ],
+    "noise_apply_ms": [
+      7.095041,
+      3.9074160000000004,
+      3.391209,
+      3.456834,
+      4.092250000000001,
+      3.649917,
+      4.137291,
+      49.389625
+    ],
+    "useful_pipeline_ms": [
+      79.46499999999999,
+      80.622666,
+      78.75341800000001,
+      80.582792,
+      83.242916,
+      83.2645,
+      87.518625,
+      125.92608399999999
+    ]
+  },
+  "slices_per_s": 1070054.1264256148,
+  "telescoped": {
+    "depth_total": 4672.0,
+    "floor_vs_known_product_miner": 1.0656934306569343,
+    "kernel_ms": 76.562375,
+    "pipeline_ms": 94.08504199999999,
+    "prep_ms": 13.462125,
+    "product_mismatches_of_256": 0,
+    "pure_pipeline_ms": 65.33775,
+    "ratios_best_samples": {
+      "per_depth_vs_pure_mining": 1.24908554340321,
+      "today_useful_vs_pure": 1.2687217423628119,
+      "vs_known_product_miner": 1.0640866193497485
+    },
+    "ratios_kernel_only_median": {
+      "per_depth_vs_pure_mining": 1.0959691419319262,
+      "today_useful_vs_pure": 1.2301862994015886,
+      "vs_known_product_miner": 1.0944178885917435
+    },
+    "ratios_median": {
+      "per_depth_vs_pure_mining": 1.2624480682908825,
+      "today_useful_vs_pure": 1.2740401375927393,
+      "vs_known_product_miner": 1.0801326007545942
+    },
+    "samples": {
+      "pure_ms": [
+        70.93266600000001,
+        63.119666,
+        62.073042,
+        62.371417,
+        65.33775,
+        63.513834,
+        66.101833,
+        465.677458
+      ],
+      "skip_last_ms": [
+        83.11149900000001,
+        83.734291,
+        87.105085,
+        83.361125,
+        90.979166,
+        85.221459,
+        107.528041,
+        1216.428291
+      ],
+      "telescoped_ms": [
+        88.43783400000001,
+        89.656083,
+        91.496666,
+        88.77225,
+        94.08504199999999,
+        99.319541,
+        117.988333,
+        236.958375
+      ]
+    },
+    "skip_last_pipeline_ms": 87.105085
+  },
+  "ticket_bytes": {
+    "max": 33558,
+    "min": 33558
+  },
+  "useful_mine_ms": 75.34337500000001,
+  "useful_pipeline_ms": 83.242916,
+  "useful_product_mismatches_of_256": 0,
+  "verify_us": {
+    "mean": 342.95666,
+    "p50": 342.166,
+    "p90": 347.208,
+    "p99": 352.875,
+    "samples": 50
+  }
+}

@@ -287,6 +287,11 @@ impl GpuMiner {
         let pi_term = if telescoped { 32 } else { 0 };
         let max_term = 32 * (64 * widest(&f_off) + pi_term).max(128 * widest(&e_off) + pi_term);
         let flush = ((1u64 << 24) / (max_term.max(1) * 32)) as u32;
+        // L and R hold int16: |A·F_L| ≤ 64·deg and |E_R·B'| ≤ 128·deg, plus Π's one entry.
+        let widest_operand = (64 * widest(&f_off)).max(128 * widest(&e_off)) + pi_term;
+        if widest_operand > i16::MAX as u64 {
+            return Err(format!("correction operands up to {widest_operand} don't fit int16"));
+        }
         if flush == 0 {
             return Err(format!("correction terms up to {max_term} can't be summed exactly in float32"));
         }
@@ -294,8 +299,8 @@ impl GpuMiner {
         let (f_off_b, f_idx_b) = (self.buffer_from(&f_off), self.buffer_from(&f_idx));
         let (e_off_b, e_idx_b) = (self.buffer_from(&e_off), self.buffer_from(&e_idx));
         let (el_b, frt_b) = (self.buffer_from(&job.noise.el), self.buffer_from(&job.noise.fr_t));
-        let l = self.buffer(n * k * 4);
-        let r = self.buffer(k * n * 4);
+        let l = self.buffer(n * k * 2);
+        let r = self.buffer(k * n * 2);
         let rect = Rect { m: n as u32, k: s as u32, n: n as u32, sp: k as u32 };
         let rect_ptr = &rect as *const Rect as *const c_void;
         let rect_len = std::mem::size_of::<Rect>() as u64;
@@ -310,7 +315,7 @@ impl GpuMiner {
             for (idx, buf) in [bp, &e_off_b, &e_idx_b].into_iter().enumerate() {
                 enc.set_buffer(idx as u64, Some(buf), 0);
             }
-            enc.set_buffer(3, Some(&r), (s * n * 4) as u64);
+            enc.set_buffer(3, Some(&r), (s * n * 2) as u64);
             enc.set_bytes(4, rect_len, rect_ptr);
             enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (s as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
             enc.set_compute_pipeline_state(&self.widen_left);
@@ -329,8 +334,8 @@ impl GpuMiner {
         }
         // Commit X_A = L[:, 0..s] and Y_B = R[s..2s, :] to draw the second seed, then Π.
         let t1 = Instant::now();
-        let lf = unsafe { std::slice::from_raw_parts(l.contents() as *const f32, n * k) };
-        let rf = unsafe { std::slice::from_raw_parts(r.contents() as *const f32, k * n) };
+        let lf = unsafe { std::slice::from_raw_parts(l.contents() as *const i16, n * k) };
+        let rf = unsafe { std::slice::from_raw_parts(r.contents() as *const i16, k * n) };
         let xa: Vec<i32> = (0..n * s).map(|e| lf[(e / s) * k + e % s] as i32).collect();
         let yb: Vec<i32> = rf[s * n..2 * s * n].iter().map(|&v| v as i32).collect();
         let (root_x, root_y) = pulsar_core::telescoped::commit_gathers(&xa, &yb, p);

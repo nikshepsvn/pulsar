@@ -130,8 +130,8 @@ kernel void mine(device const char* Ap [[buffer(0)]],
                  constant Dims& d [[buffer(4)]],
                  constant uint* seedw [[buffer(5)]],
                  constant uint& write_c [[buffer(6)]],
-                 device const float* L [[buffer(7)]],
-                 device const float* R [[buffer(8)]],
+                 device const short* L [[buffer(7)]],
+                 device const short* R [[buffer(8)]],
                  constant Fuse& fuse [[buffer(9)]],
                  constant uint* seed2w [[buffer(10)]],
                  device uint2* cscores [[buffer(11)]],
@@ -210,11 +210,11 @@ kernel void mine(device const char* Ap [[buffer(0)]],
         for (uint k0 = 0; k0 < fuse.k; k0 += BK) {
             for (uint e = tid; e < (BM * BK) / 4; e += THREADS) {
                 uint rr = e / (BK / 4), cc = (e % (BK / 4)) * 4;
-                *(threadgroup float4*)(As + rr * AS_STRIDE + cc) = *(device const float4*)(L + (bi * BM + rr) * fuse.k + k0 + cc);
+                *(threadgroup float4*)(As + rr * AS_STRIDE + cc) = float4(*(device const short4*)(L + (bi * BM + rr) * fuse.k + k0 + cc));
             }
             for (uint e = tid; e < (BK * BN) / 4; e += THREADS) {
                 uint rr = e / (BN / 4), cc = (e % (BN / 4)) * 4;
-                *(threadgroup float4*)(Bs + rr * BS_STRIDE + cc) = *(device const float4*)(R + (k0 + rr) * d.n + bj * BN + cc);
+                *(threadgroup float4*)(Bs + rr * BS_STRIDE + cc) = float4(*(device const short4*)(R + (k0 + rr) * d.n + bj * BN + cc));
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
             UNROLL for (uint kk = 0; kk < BK; kk += 8) {
@@ -337,7 +337,7 @@ struct Rect { uint m; uint k; uint n; uint sp; };
 kernel void gather_right(device const char* A [[buffer(0)]],
                          device const uint* off [[buffer(1)]],
                          device const int* idx [[buffer(2)]],
-                         device float* out [[buffer(3)]],
+                         device short* out [[buffer(3)]],
                          constant Rect& d [[buffer(4)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint q = gid.x, x = gid.y;
@@ -348,14 +348,14 @@ kernel void gather_right(device const char* A [[buffer(0)]],
         float a = float(A[x * d.n + uint(abs(v) - 1)]);
         acc += v > 0 ? a : -a;
     }
-    out[x * d.sp + q] = acc;
+    out[x * d.sp + q] = short(acc);
 }
 
 // R[s + q][y] for q < s: (E_R . B')[q][y]; `out` is bound at row s of R.
 kernel void gather_left(device const char* Bp [[buffer(0)]],
                         device const uint* off [[buffer(1)]],
                         device const int* idx [[buffer(2)]],
-                        device float* out [[buffer(3)]],
+                        device short* out [[buffer(3)]],
                         constant Rect& d [[buffer(4)]],
                         uint2 gid [[thread_position_in_grid]]) {
     uint y = gid.x, q = gid.y;
@@ -366,48 +366,48 @@ kernel void gather_left(device const char* Bp [[buffer(0)]],
         float b = float(Bp[uint(abs(v) - 1) * d.n + y]);
         acc += v > 0 ? b : -b;
     }
-    out[q * d.n + y] = acc;
+    out[q * d.n + y] = short(acc);
 }
 
 // L[x][s + q] = E_L[x][q] for q < s, and zero padding up to the row stride d.sp.
 kernel void widen_left(device const char* EL [[buffer(0)]],
-                       device float* L [[buffer(1)]],
+                       device short* L [[buffer(1)]],
                        constant Rect& d [[buffer(2)]],
                        uint2 gid [[thread_position_in_grid]]) {
     uint q = gid.x, x = gid.y;
     if (x >= d.m || d.k + q >= d.sp) return;
-    L[x * d.sp + d.k + q] = q < d.k ? float(EL[x * d.k + q]) : 0.0f;
+    L[x * d.sp + d.k + q] = q < d.k ? short(EL[x * d.k + q]) : short(0);
 }
 
 // R[q][y] = F_R[q][y] for q < s (F_R is stored transposed), and zero rows from 2s to d.sp.
 kernel void widen_right(device const char* FRT [[buffer(0)]],
-                        device float* R [[buffer(1)]],
+                        device short* R [[buffer(1)]],
                         constant Rect& d [[buffer(2)]],
                         uint2 gid [[thread_position_in_grid]]) {
     uint y = gid.x, q = gid.y;
     if (y >= d.n || q >= d.sp) return;
-    if (q < d.k) R[q * d.n + y] = float(FRT[y * d.k + q]);
-    else if (q >= 2 * d.k) R[q * d.n + y] = 0.0f;
+    if (q < d.k) R[q * d.n + y] = short(FRT[y * d.k + q]);
+    else if (q >= 2 * d.k) R[q * d.n + y] = short(0);
 }
 
 // Construction T: X1 = A.F_L + E_L.Pi, so L[x][q] += E_L[x][pi[q]] for q < s.
 kernel void pi_left(device const char* EL [[buffer(0)]],
                     device const ushort* pi [[buffer(1)]],
-                    device float* L [[buffer(2)]],
+                    device short* L [[buffer(2)]],
                     constant Rect& d [[buffer(3)]],
                     uint2 gid [[thread_position_in_grid]]) {
     uint q = gid.x, x = gid.y;
     if (x >= d.m || q >= d.k) return;
-    L[x * d.sp + q] += float(EL[x * d.k + pi[q]]);
+    L[x * d.sp + q] += short(EL[x * d.k + pi[q]]);
 }
 
 // W2 = E_R.B' - Pi.F_R, so R[s + q][y] -= F_R[inv[q]][y] for q < s (F_R stored transposed).
 kernel void pi_right(device const char* FRT [[buffer(0)]],
                      device const ushort* inv [[buffer(1)]],
-                     device float* R [[buffer(2)]],
+                     device short* R [[buffer(2)]],
                      constant Rect& d [[buffer(3)]],
                      uint2 gid [[thread_position_in_grid]]) {
     uint y = gid.x, q = gid.y;
     if (y >= d.n || q >= d.k) return;
-    R[(d.k + q) * d.n + y] -= float(FRT[y * d.k + inv[q]]);
+    R[(d.k + q) * d.n + y] -= short(FRT[y * d.k + inv[q]]);
 }
