@@ -184,12 +184,32 @@ pub enum Tx {
         #[serde(with = "BigArray")]
         sig: SigBytes,
     },
-    /// The routed server's result with one job-bound slice ticket.
-    JobResult {
+    /// The routed server's Merkle root over the rows of C = A·B, with one job-bound slice
+    /// ticket. It locks the server's bond and fixes C before any challenge exists.
+    JobCommit {
         job: Hash,
         server: ValidatorId,
-        output_root: Hash,
+        c_root: Hash,
         ticket: Vec<u8>,
+        #[serde(with = "BigArray")]
+        sig: SigBytes,
+    },
+    /// The server's Freivalds sketch for the drawn challenge r: z = B·r and y = A·z over
+    /// F_p, plus the audit rows of C the challenge picked, with their Merkle paths.
+    JobOpen {
+        job: Hash,
+        server: ValidatorId,
+        z: Vec<u64>,
+        y: Vec<u64>,
+        rows: Vec<RowOpening>,
+        #[serde(with = "BigArray")]
+        sig: SigBytes,
+    },
+    /// Fraud proof: one committed row of C with C_i·r ≠ y_i. Anyone holding C can post it.
+    JobFraud {
+        job: Hash,
+        challenger: AccountId,
+        row: RowOpening,
         #[serde(with = "BigArray")]
         sig: SigBytes,
     },
@@ -218,11 +238,35 @@ pub fn job_id(poster: AccountId, nonce: u64, input_root: &Hash) -> Hash {
     hash_of("pulsar v0 job id", &[&poster.to_le_bytes(), &nonce.to_le_bytes(), input_root])
 }
 
-pub fn job_result_message(job: &Hash, server: ValidatorId, output_root: &Hash) -> Vec<u8> {
-    let mut m = b"pulsar v0 job result".to_vec();
+/// One row of a job's product, with its path under the server's row root.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowOpening {
+    pub index: u32,
+    pub row: Vec<i32>,
+    pub path: Vec<Hash>,
+}
+
+pub fn job_commit_message(job: &Hash, server: ValidatorId, c_root: &Hash) -> Vec<u8> {
+    let mut m = b"pulsar v1 job commit".to_vec();
     m.extend_from_slice(job);
     m.extend_from_slice(&server.to_le_bytes());
-    m.extend_from_slice(output_root);
+    m.extend_from_slice(c_root);
+    m
+}
+
+pub fn job_open_message(job: &Hash, server: ValidatorId, z: &[u64], y: &[u64], rows: &[RowOpening]) -> Vec<u8> {
+    let mut m = b"pulsar v1 job open".to_vec();
+    m.extend_from_slice(job);
+    m.extend_from_slice(&server.to_le_bytes());
+    m.extend_from_slice(&hash_of("pulsar v1 job sketch", &[&encode(&(z, y, rows))]));
+    m
+}
+
+pub fn job_fraud_message(job: &Hash, challenger: AccountId, row: &RowOpening) -> Vec<u8> {
+    let mut m = b"pulsar v1 job fraud".to_vec();
+    m.extend_from_slice(job);
+    m.extend_from_slice(&challenger.to_le_bytes());
+    m.extend_from_slice(&hash_of("pulsar v1 fraud row", &[&encode(row)]));
     m
 }
 

@@ -33,6 +33,11 @@ pub struct ChainParams {
     /// Finalized blocks after routing that a job may stay open before the fee is refunded.
     /// Counted in blocks, not time, so a stall can't refund a job its server never saw.
     pub job_timeout_blocks: u64,
+    /// Verified jobs: blocks after the sketch during which a fraud proof can land, the
+    /// server's bond as a multiple of the fee, and rows of C the chain audits itself.
+    pub fraud_window_blocks: u64,
+    pub job_bond_per_fee: u64,
+    pub job_audit_rows: usize,
     /// Base view timeout. A node doubles it (up to 8×) when a view it voted for fails to
     /// certify in time right after another failed view, and trims it 10% per notarized
     /// view, so it outgrows an unknown delay.
@@ -61,6 +66,9 @@ impl ChainParams {
             fee_burn: 0.10,
             job_bonus: 50,
             job_timeout_blocks: 150,
+            fraud_window_blocks: 30,
+            job_bond_per_fee: 2,
+            job_audit_rows: 8,
             view_timeout_ms: 1_500,
             bench_checkpoints: 10,
             min_block_ms: 150,

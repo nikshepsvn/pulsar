@@ -82,6 +82,9 @@ impl SimConfig {
     }
 }
 
+/// How often simulated users look for opened jobs to check.
+const USER_CHECK_MS: u64 = 500;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Event {
     Deliver { to: usize, from: usize, seq: u64 },
@@ -89,11 +92,14 @@ enum Event {
     Mine { node: usize },
     Transfer,
     JobPost { user: usize },
+    UserCheck,
 }
 
 pub struct Sim {
     pub cfg: SimConfig,
     pub genesis: Genesis,
+    checked_jobs: std::collections::HashSet<Hash>,
+    pub frauds_reported: usize,
     pub nodes: Vec<Node>,
     pub now: u64,
     queue: BinaryHeap<Reverse<(u64, u64, Event)>>,
@@ -154,6 +160,8 @@ impl Sim {
             messages: 0,
             bytes: 0,
             dropped: 0,
+            checked_jobs: Default::default(),
+            frauds_reported: 0,
             cfg,
         };
         for i in 0..n as usize {
@@ -173,6 +181,9 @@ impl Sim {
                 let at = sim.exp_delay(rate);
                 sim.push(at, Event::JobPost { user: u });
             }
+        }
+        if sim.cfg.job_posts_per_s.iter().any(|r| *r > 0.0) {
+            sim.push(USER_CHECK_MS, Event::UserCheck);
         }
         sim
     }
@@ -281,6 +292,39 @@ impl Sim {
                 let at = self.exp_delay(self.cfg.job_posts_per_s[user]);
                 self.push(at, Event::JobPost { user });
             }
+            Event::UserCheck => {
+                self.check_jobs();
+                self.push(self.now + USER_CHECK_MS, Event::UserCheck);
+            }
+        }
+    }
+
+    /// Users as full checkers: once a job they posted is opened, they check every row of the
+    /// product against the sketch and post a fraud proof for a row that fails. A user reads
+    /// the product from its server directly; delivering it (fair exchange) is not modelled.
+    fn check_jobs(&mut self) {
+        let Some(&watcher) = self.honest().first() else { return };
+        let n = self.nodes.len();
+        let p = self.cfg.params.slice.n;
+        let opened: Vec<_> = self.nodes[watcher]
+            .ledger
+            .jobs
+            .values()
+            .filter(|j| matches!(j.status, crate::ledger::JobStatus::Opened(_)) && j.poster as usize >= n && !self.checked_jobs.contains(&j.id))
+            .cloned()
+            .collect();
+        for job in opened {
+            self.checked_jobs.insert(job.id);
+            let Some(server) = job.server else { continue };
+            let Some((c, tree)) = self.nodes[server as usize].job_output(&job.id) else { continue };
+            let r = crate::freivalds::challenge_vector(&job.challenge.unwrap_or_default(), p);
+            let Some(i) = (0..p).find(|&i| crate::freivalds::row_dot(&c[i * p..(i + 1) * p], &r) != job.sketch_y[i]) else { continue };
+            let row = RowOpening { index: i as u32, row: c[i * p..(i + 1) * p].to_vec(), path: tree.path(i) };
+            let sig = user_key(job.poster).sign(&job_fraud_message(&job.id, job.poster, &row));
+            self.frauds_reported += 1;
+            let entry = self.rng.gen_range(0..n);
+            let outs = self.nodes[entry].submit_tx(self.now, Tx::JobFraud { job: job.id, challenger: job.poster, row, sig });
+            self.dispatch(entry, outs);
         }
     }
 

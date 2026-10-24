@@ -10,6 +10,7 @@
 //!   - the timeout doubles when a view this node voted for fails to certify in time right
 //!     after another failed view, and shrinks as views succeed again.
 
+use crate::freivalds;
 use crate::jury::{self, SeatSecret};
 use crate::ledger::{Committee, JobStatus, Ledger, LedgerEvent};
 use crate::params::{identity, model_weights, ChainParams, Genesis, Identity};
@@ -46,6 +47,8 @@ pub enum Behavior {
     JurorDoubleVote,
     /// As a juror, withholds the real vote and votes only for a fake block.
     JurorFake,
+    /// As a routed server, commits to a product with one wrong entry.
+    WrongResult,
 }
 
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
@@ -143,6 +146,8 @@ pub struct Node {
     handoff_votes: HashMap<u64, BTreeMap<ValidatorId, [u8; 96]>>,
     pub handoff_certs: BTreeMap<u64, HandoffCert>,
     served_jobs: HashSet<Hash>,
+    /// Products of jobs this node served, kept until they settle (its user would hold them).
+    job_outputs: HashMap<Hash, (Vec<i32>, pulsar_core::merkle::MerkleTree)>,
     pub metrics: Metrics,
     pub now_ms: u64,
     /// Current view timeout (see `ChainParams::view_timeout_ms`), and how many views in a row
@@ -205,6 +210,7 @@ impl Node {
             handoff_votes: HashMap::new(),
             handoff_certs: BTreeMap::new(),
             served_jobs: HashSet::new(),
+            job_outputs: HashMap::new(),
             metrics: Metrics::default(),
             now_ms: 0,
             timeout_ms: genesis.params.view_timeout_ms,
@@ -809,6 +815,10 @@ impl Node {
                     self.submit_seals(next, out);
                 }
                 LedgerEvent::JobRouted { job, server, .. } if *server == self.id => self.serve_job(*job, out),
+                LedgerEvent::JobChallenged { job, server } if *server == self.id => self.open_job(*job, out),
+                LedgerEvent::JobSettled { job, .. } | LedgerEvent::JobFraud { job, .. } | LedgerEvent::JobForfeited { job, .. } => {
+                    self.job_outputs.remove(job);
+                }
                 _ => {}
             }
             if !matches!(ev, LedgerEvent::TicketAccepted { .. }) {
@@ -964,11 +974,43 @@ impl Node {
             return; // input doesn't match its commitment: can't serve, the fee will refund
         }
         let ticket = mj.ticket(0, 0, 0).to_bytes();
-        let output_root = hash_of("pulsar v0 job output", &[&job_id, &mj.seed]);
-        let sig = self.ident.key.sign(&job_result_message(&job_id, self.id, &output_root));
-        let tx = Tx::JobResult { job: job_id, server: self.id, output_root, ticket, sig };
+        // The useful product itself, committed by rows before any challenge exists.
+        let mut c = freivalds::product(&mj.a, &mj.b, p.n);
+        if self.behavior == Behavior::WrongResult {
+            c[p.n + 1] = c[p.n + 1].wrapping_add(1); // one wrong entry, in row 1
+        }
+        let tree = freivalds::commit_rows(&c, p.n);
+        let c_root = tree.root();
+        self.job_outputs.insert(job_id, (c, tree));
+        let sig = self.ident.key.sign(&job_commit_message(&job_id, self.id, &c_root));
+        let tx = Tx::JobCommit { job: job_id, server: self.id, c_root, ticket, sig };
         self.add_tx(tx.clone());
         out.push(Out::Broadcast(Msg::Tx(tx)));
+    }
+
+    /// Answer a Freivalds challenge: the sketch z = B·r and y = A·z, and the audit rows.
+    fn open_job(&mut self, job_id: Hash, out: &mut Vec<Out>) {
+        let Some(job) = self.ledger.jobs.get(&job_id).cloned() else { return };
+        let (Some(seed), Some((c, tree))) = (job.challenge, self.job_outputs.get(&job_id)) else { return };
+        let n = self.params.slice.n;
+        let r = freivalds::challenge_vector(&seed, n);
+        let b = sample_matrix(n, job.input_seed);
+        let a = model_weights(job.model, &self.params.slice);
+        let z = freivalds::mat_vec(&b, &r, n);
+        let y = freivalds::mat_vec(&a, &z, n);
+        let rows: Vec<RowOpening> = freivalds::audit_rows(&seed, n, self.params.job_audit_rows)
+            .into_iter()
+            .map(|i| RowOpening { index: i as u32, row: c[i * n..(i + 1) * n].to_vec(), path: tree.path(i) })
+            .collect();
+        let sig = self.ident.key.sign(&job_open_message(&job_id, self.id, &z, &y, &rows));
+        let tx = Tx::JobOpen { job: job_id, server: self.id, z, y, rows, sig };
+        self.add_tx(tx.clone());
+        out.push(Out::Broadcast(Msg::Tx(tx)));
+    }
+
+    /// The committed product of a job this node served (what its user would receive).
+    pub fn job_output(&self, job: &Hash) -> Option<(&[i32], &pulsar_core::merkle::MerkleTree)> {
+        self.job_outputs.get(job).map(|(c, t)| (c.as_slice(), t))
     }
 
     // ---------------------------------------------------------------- dark jury

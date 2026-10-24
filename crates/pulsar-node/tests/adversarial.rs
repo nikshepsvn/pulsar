@@ -78,3 +78,23 @@ fn a_lossy_network_stays_safe_and_live() {
     assert_eq!(r.safety_violations, 0);
     assert!(r.min_finalized_height > 30, "the chain keeps finalizing with 5% loss");
 }
+
+#[test]
+fn a_server_that_returns_a_wrong_product_is_caught_and_slashed() {
+    // Validator 4 commits to products with one wrong entry; users check every row of what
+    // they receive and post a fraud proof. Honest servers keep getting paid.
+    let mut cfg = SimConfig::small(5);
+    cfg.behaviors[4] = Behavior::WrongResult;
+    cfg.users = 3;
+    cfg.job_posts_per_s = vec![0.5, 0.5, 0.0];
+    cfg.duration_ms = 60_000;
+    let (sim, r) = run(cfg);
+    let events = &sim.nodes[0].metrics.ledger_events;
+    let frauds = events.iter().filter(|e| e.starts_with("JobFraud")).count();
+    println!("settled {} frauds {frauds} reported {}", r.jobs_settled, sim.frauds_reported);
+    assert!(frauds > 0, "the wrong product must be proven");
+    assert!(events.iter().all(|e| !e.starts_with("JobFraud") || e.contains("server: 4")), "only the lying server");
+    assert!(r.slashed.iter().any(|e| e.contains("validator: 4") && e.contains("wrong job result")));
+    assert!(r.jobs_settled > 0, "honest servers are still paid");
+    assert_eq!(r.safety_violations, 0);
+}

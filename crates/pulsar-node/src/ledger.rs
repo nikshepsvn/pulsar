@@ -30,7 +30,9 @@
 
 use crate::params::{ChainParams, Genesis};
 use crate::types::*;
-use pulsar_core::merkle::{leaf_hash, MerkleTree};
+use crate::freivalds;
+use pulsar_core::matrix::sample_matrix;
+use pulsar_core::merkle::{leaf_hash, verify_path_exact, MerkleTree};
 use pulsar_core::ticket::{verify, Ticket};
 use pulsar_crypto::bls::{self, PkBytes};
 use pulsar_crypto::line::{id_commitment, message_x, unmask, verify_opening};
@@ -128,12 +130,19 @@ fn pick_from(members: &[Member], total: u64, rnd: &Hash) -> ValidatorId {
     members.last().map(|m| m.id).unwrap_or(0)
 }
 
+/// A job's life: routed to a server, which commits to C = A·B; challenged at a later beat;
+/// opened with a Freivalds sketch; paid once the fraud window closes, unless a row of C
+/// proved the sketch wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobStatus {
     Open,
     Routed(ValidatorId),
+    Committed(ValidatorId),
+    Challenged(ValidatorId),
+    Opened(ValidatorId),
     Done,
     Refunded,
+    Fraud,
 }
 
 #[derive(Clone, Debug)]
@@ -150,6 +159,16 @@ pub struct Job {
     pub routed_checkpoint: u64,
     pub server: Option<ValidatorId>,
     pub status: JobStatus,
+    /// The server's row root of C, when it landed (checkpoint and block VRFs, for the same
+    /// unpredictability rule as routing), the challenge seed, the posted y = A·B·r, the
+    /// locked bond, and the deadline of the current stage (a `vrf_count`).
+    pub c_root: Option<Hash>,
+    pub commit_checkpoint: u64,
+    pub commit_vrf_count: u64,
+    pub challenge: Option<Hash>,
+    pub sketch_y: Vec<u64>,
+    pub bond: u64,
+    pub deadline: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,8 +178,14 @@ pub enum LedgerEvent {
     TicketRejected { miner: ValidatorId, reason: String },
     Slashed { validator: ValidatorId, burned: u64, reason: &'static str },
     JobRouted { job: Hash, poster: AccountId, server: ValidatorId },
+    JobChallenged { job: Hash, server: ValidatorId },
+    JobOpened { job: Hash, server: ValidatorId },
     JobSettled { job: Hash, server: ValidatorId, paid: u64, burned: u64, bonus: u64 },
     JobRefunded { job: Hash },
+    /// The server's product was proven wrong (by a fraud proof or by its own audit rows),
+    /// or it never opened its commitment: fee refunded, bond forfeited.
+    JobFraud { job: Hash, server: ValidatorId, challenger: Option<AccountId> },
+    JobForfeited { job: Hash, server: ValidatorId },
     TxRejected { reason: String },
 }
 
@@ -356,6 +381,7 @@ impl Ledger {
         let checkpoint = self.params.checkpoint_of(block.header.view);
         while self.next_beat <= checkpoint {
             events.extend(self.route_jobs(self.next_beat));
+            events.extend(self.challenge_jobs(self.next_beat));
             self.next_beat += 1;
         }
         // Added after the orbit starts so this block's VRF counts for its own orbit only.
@@ -371,7 +397,7 @@ impl Ledger {
             }
         }
         // After this block's results, so a result and its deadline in one block still pays.
-        events.extend(self.refund_overdue());
+        events.extend(self.run_deadlines());
         self.height = block.header.height;
         self.last_view = block.header.view;
         events
@@ -437,6 +463,7 @@ impl Ledger {
                 job.status = JobStatus::Routed(server);
                 job.server = Some(server);
                 job.routed_checkpoint = c;
+                job.deadline = deadline;
                 self.job_deadlines.insert((deadline, job.id));
                 events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
             }
@@ -444,21 +471,87 @@ impl Ledger {
         events
     }
 
-    /// Refund routed jobs whose server let `job_timeout_blocks` finalized blocks pass.
-    fn refund_overdue(&mut self) -> Vec<LedgerEvent> {
+    /// Challenge beat of checkpoint `c`: committed jobs get their Freivalds challenge under
+    /// the routing rule (two checkpoints after the commit, and half a checkpoint of later
+    /// block VRFs), so neither the server nor the leader that included the commit knows r
+    /// while C can still change.
+    fn challenge_jobs(&mut self, c: u64) -> Vec<LedgerEvent> {
+        let mut events = Vec::new();
+        let orbit = self.params.orbit_of(c * self.params.checkpoint_views);
+        let Some(beacon) = self.beacons.get(&orbit).copied() else { return events };
+        let (chain, count, need) = (self.vrf_chain, self.vrf_count, self.min_route_vrfs());
+        let deadline = count + self.params.job_timeout_blocks;
+        for job in self.jobs.values_mut() {
+            let JobStatus::Committed(server) = job.status else { continue };
+            if job.commit_checkpoint + 2 <= c && job.commit_vrf_count + need <= count {
+                let c_root = job.c_root.unwrap_or_default();
+                job.challenge = Some(hash_of("pulsar v1 job challenge", &[&beacon, &chain, &job.id, &c_root]));
+                job.status = JobStatus::Challenged(server);
+                job.deadline = deadline;
+                self.job_deadlines.insert((deadline, job.id));
+                events.push(LedgerEvent::JobChallenged { job: job.id, server });
+            }
+        }
+        events
+    }
+
+    /// Stage deadlines, counted in finalized blocks: a routed job nobody committed to is
+    /// refunded; a challenged job nobody opened is refunded and its bond forfeited; an opened
+    /// job whose fraud window closed is paid. Entries left from earlier stages are skipped.
+    fn run_deadlines(&mut self) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
         while let Some(&(deadline, id)) = self.job_deadlines.first() {
             if deadline > self.vrf_count {
                 break;
             }
             self.job_deadlines.pop_first();
-            let Some(job) = self.jobs.get_mut(&id) else { continue };
-            if matches!(job.status, JobStatus::Routed(_)) {
-                job.status = JobStatus::Refunded;
-                self.accounts[job.poster as usize].balance += job.fee;
-                events.push(LedgerEvent::JobRefunded { job: id });
+            let Some(job) = self.jobs.get(&id).cloned() else { continue };
+            if job.deadline != deadline {
+                continue;
+            }
+            match job.status {
+                JobStatus::Routed(_) => {
+                    self.jobs.get_mut(&id).unwrap().status = JobStatus::Refunded;
+                    self.accounts[job.poster as usize].balance += job.fee;
+                    events.push(LedgerEvent::JobRefunded { job: id });
+                }
+                JobStatus::Challenged(server) => {
+                    self.jobs.get_mut(&id).unwrap().status = JobStatus::Refunded;
+                    self.accounts[job.poster as usize].balance += job.fee;
+                    self.burned += job.bond;
+                    events.push(LedgerEvent::JobForfeited { job: id, server });
+                }
+                JobStatus::Opened(server) => events.push(self.settle_job(&job, server)),
+                _ => {}
             }
         }
+        events
+    }
+
+    fn settle_job(&mut self, job: &Job, server: ValidatorId) -> LedgerEvent {
+        let burned = (job.fee as f64 * self.params.fee_burn) as u64;
+        let paid = job.fee - burned;
+        let bonus = self.params.job_bonus;
+        self.burned += burned;
+        self.minted += bonus;
+        // Design rule: usefulness pays liquid rewards, never gravity.
+        self.accounts[server as usize].balance += paid + bonus + job.bond;
+        self.jobs.get_mut(&job.id).unwrap().status = JobStatus::Done;
+        LedgerEvent::JobSettled { job: job.id, server, paid, burned, bonus }
+    }
+
+    /// A proven wrong product: the poster is refunded, half the bond goes to whoever proved
+    /// it and the rest is burned, and the server loses its gravity.
+    fn job_fraud_found(&mut self, job: &Job, server: ValidatorId, challenger: Option<AccountId>) -> Vec<LedgerEvent> {
+        self.jobs.get_mut(&job.id).unwrap().status = JobStatus::Fraud;
+        self.accounts[job.poster as usize].balance += job.fee;
+        let bounty = challenger.map(|_| job.bond / 2).unwrap_or(0);
+        if let Some(a) = challenger {
+            self.accounts[a as usize].balance += bounty;
+        }
+        self.burned += job.bond - bounty;
+        let mut events = vec![LedgerEvent::JobFraud { job: job.id, server, challenger }];
+        events.extend(self.slash(server, "wrong job result"));
         events
     }
 
@@ -469,7 +562,9 @@ impl Ledger {
             Tx::JobPost { poster, nonce, model, fee, input_root, input_seed, sig } => {
                 self.job_post(*poster, *nonce, *model, *fee, input_root, *input_seed, sig, checkpoint)
             }
-            Tx::JobResult { job, server, output_root, ticket, sig } => self.job_result(job, *server, output_root, ticket, sig),
+            Tx::JobCommit { job, server, c_root, ticket, sig } => self.job_commit(job, *server, c_root, ticket, sig, checkpoint),
+            Tx::JobOpen { job, server, z, y, rows, sig } => self.job_open(job, *server, z, y, rows, sig),
+            Tx::JobFraud { job, challenger, row, sig } => self.job_fraud(job, *challenger, row, sig),
             Tx::Seal(seal) => self.seal(seal, orbit),
             Tx::Evidence(ev) => self.evidence(ev),
         }
@@ -540,37 +635,123 @@ impl Ledger {
         let id = job_id(poster, nonce, input_root);
         self.accounts[poster as usize].balance -= fee;
         self.accounts[poster as usize].nonce += 1;
-        self.jobs.insert(id, Job { id, poster, model, fee, input_root: *input_root, input_seed, posted_checkpoint: checkpoint, posted_vrf_count: self.vrf_count, routed_checkpoint: 0, server: None, status: JobStatus::Open });
+        self.jobs.insert(
+            id,
+            Job {
+                id,
+                poster,
+                model,
+                fee,
+                input_root: *input_root,
+                input_seed,
+                posted_checkpoint: checkpoint,
+                posted_vrf_count: self.vrf_count,
+                routed_checkpoint: 0,
+                server: None,
+                status: JobStatus::Open,
+                c_root: None,
+                commit_checkpoint: 0,
+                commit_vrf_count: 0,
+                challenge: None,
+                sketch_y: Vec::new(),
+                bond: 0,
+                deadline: 0,
+            },
+        );
         Ok(vec![])
     }
 
-    fn job_result(&mut self, id: &Hash, server: ValidatorId, output_root: &Hash, ticket: &[u8], sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+    #[allow(clippy::too_many_arguments)]
+    fn job_commit(&mut self, id: &Hash, server: ValidatorId, c_root: &Hash, ticket: &[u8], sig: &[u8; 96], checkpoint: u64) -> Result<Vec<LedgerEvent>, String> {
         let job = self.jobs.get(id).ok_or("unknown job")?.clone();
         if job.status != JobStatus::Routed(server) {
             return Err("job not routed to this server".into());
         }
         let val = self.validators.get(server as usize).ok_or("unknown server")?;
-        if !bls::verify(&val.pk, &job_result_message(id, server, output_root), sig) {
-            return Err("bad result signature".into());
+        if !bls::verify(&val.pk, &job_commit_message(id, server, c_root), sig) {
+            return Err("bad commit signature".into());
         }
         let t = Ticket::from_bytes(ticket, &self.params.slice).ok_or("malformed job ticket")?;
-        // Job binding (real): the slice multiplies the whitelisted model's committed weights
-        // by the job's committed input, and was mined by the server.
+        // Job binding: the slice multiplies the whitelisted model's committed weights by the
+        // job's committed input, and was mined by the server.
         if t.root_a != self.models[job.model as usize] || t.root_b != job.input_root || t.miner != val.miner_id {
             return Err("ticket not bound to this job".into());
         }
         verify(&t, &self.params.slice, u64::MAX).map_err(|e| format!("job ticket invalid: {e:?}"))?;
-        // STUB: a replay check (TOPLOC-style) would confirm B really is model activations
-        // for the posted prompt. The MVP trusts the committed input.
-        let burned = (job.fee as f64 * self.params.fee_burn) as u64;
-        let paid = job.fee - burned;
-        let bonus = self.params.job_bonus;
-        self.burned += burned;
-        self.minted += bonus;
-        // Design rule: usefulness pays liquid rewards, never gravity.
-        self.accounts[server as usize].balance += paid + bonus;
-        self.jobs.get_mut(id).unwrap().status = JobStatus::Done;
-        Ok(vec![LedgerEvent::JobSettled { job: *id, server, paid, burned, bonus }])
+        let bond = job.fee * self.params.job_bond_per_fee;
+        let acct = &mut self.accounts[server as usize];
+        if acct.balance < bond {
+            return Err("server cannot cover the bond".into());
+        }
+        acct.balance -= bond;
+        let (count, j) = (self.vrf_count, self.jobs.get_mut(id).unwrap());
+        j.status = JobStatus::Committed(server);
+        j.c_root = Some(*c_root);
+        j.commit_checkpoint = checkpoint;
+        j.commit_vrf_count = count;
+        j.bond = bond;
+        Ok(vec![])
+    }
+
+    /// The sketch is checked in full against the public inputs (MVP: A is the model's
+    /// weights, B is regenerated from the job's seed), and the audit rows the challenge drew
+    /// must match it. A signed opening that fails is fraud: the server's own words prove it.
+    #[allow(clippy::too_many_arguments)]
+    fn job_open(&mut self, id: &Hash, server: ValidatorId, z: &[u64], y: &[u64], rows: &[RowOpening], sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+        let job = self.jobs.get(id).ok_or("unknown job")?.clone();
+        if job.status != JobStatus::Challenged(server) {
+            return Err("job not awaiting this server's sketch".into());
+        }
+        let val = self.validators.get(server as usize).ok_or("unknown server")?;
+        if !bls::verify(&val.pk, &job_open_message(id, server, z, y, rows), sig) {
+            return Err("bad open signature".into());
+        }
+        let n = self.params.slice.n;
+        let (seed, c_root) = (job.challenge.unwrap_or_default(), job.c_root.unwrap_or_default());
+        let r = freivalds::challenge_vector(&seed, n);
+        let b = sample_matrix(n, job.input_seed);
+        let a = crate::params::model_weights(job.model, &self.params.slice);
+        let audit = freivalds::audit_rows(&seed, n, self.params.job_audit_rows);
+        let sketch_ok = z.len() == n && y.len() == n && z == freivalds::mat_vec(&b, &r, n) && y == freivalds::mat_vec(&a, z, n);
+        let rows_ok = rows.len() == audit.len()
+            && rows.iter().zip(&audit).all(|(o, &i)| o.index as usize == i && self.row_matches(o, &c_root, &r, y, n));
+        if !(sketch_ok && rows_ok) {
+            return Ok(self.job_fraud_found(&job, server, None));
+        }
+        let deadline = self.vrf_count + self.params.fraud_window_blocks;
+        let j = self.jobs.get_mut(id).unwrap();
+        j.status = JobStatus::Opened(server);
+        j.sketch_y = y.to_vec();
+        j.deadline = deadline;
+        self.job_deadlines.insert((deadline, *id));
+        Ok(vec![LedgerEvent::JobOpened { job: *id, server }])
+    }
+
+    /// A committed row of C whose dot product with r is the claimed y_i.
+    fn row_matches(&self, o: &RowOpening, c_root: &Hash, r: &[u64], y: &[u64], n: usize) -> bool {
+        o.row.len() == n
+            && verify_path_exact(c_root, &freivalds::row_leaf(&o.row), o.index as usize, &o.path, n)
+            && freivalds::row_dot(&o.row, r) == y[o.index as usize]
+    }
+
+    fn job_fraud(&mut self, id: &Hash, challenger: AccountId, o: &RowOpening, sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+        let job = self.jobs.get(id).ok_or("unknown job")?.clone();
+        let JobStatus::Opened(server) = job.status else { return Err("job not in its fraud window".into()) };
+        let acct = self.accounts.get(challenger as usize).ok_or("unknown challenger")?;
+        if !bls::verify(&acct.pk, &job_fraud_message(id, challenger, o), sig) {
+            return Err("bad fraud signature".into());
+        }
+        let n = self.params.slice.n;
+        let c_root = job.c_root.unwrap_or_default();
+        // The row must be the committed one; only then can a mismatch prove anything.
+        if o.row.len() != n || (o.index as usize) >= n || !verify_path_exact(&c_root, &freivalds::row_leaf(&o.row), o.index as usize, &o.path, n) {
+            return Err("row not under the server's commitment".into());
+        }
+        let r = freivalds::challenge_vector(&job.challenge.unwrap_or_default(), n);
+        if freivalds::row_dot(&o.row, &r) == job.sketch_y[o.index as usize] {
+            return Err("row agrees with the sketch".into());
+        }
+        Ok(self.job_fraud_found(&job, server, Some(challenger)))
     }
 
     fn seal(&mut self, seal: &Seal, orbit: u64) -> Result<Vec<LedgerEvent>, String> {
