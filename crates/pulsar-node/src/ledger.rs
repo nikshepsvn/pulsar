@@ -4,17 +4,22 @@
 //! (beacons, committees, ticket targets, job routes) agrees without extra messages.
 //!
 //! Orbit timing (the slow clock): when the first finalized block with a view in orbit k
-//! arrives, the ledger fixes beacon(k+1), committee(k+1) and target(k+1) from the state
-//! *before* that block. So tickets mined in orbit k−1 decide who votes in orbit k+1.
+//! arrives, the ledger fixes beacon(k+1) and target(k+1), and freezes committee(k+2) from
+//! the state *before* that block. So tickets mined up to orbit k−1 decide who votes in
+//! orbit k+2.
 //!
 //! Randomness: every block carries its proposer's VRF, and beacon(k+1) mixes the VRFs of
 //! all finalized blocks of orbit k−1. Nobody knows it before the last of those blocks
-//! exists, and that block's leader can only withhold it, not choose it.
+//! exists, and that block's leader can only withhold it, not choose it. Committee(k+1) was
+//! frozen before orbit k−1 began, so no block whose VRF feeds beacon(k+1) can also shape
+//! the weights that beacon picks from.
 //!
 //! Routing runs on the checkpoint beat. A job posted in checkpoint c is routed at the start
-//! of checkpoint c+2 by a running hash of every block VRF so far, which by then includes
-//! blocks proposed after the job was final: neither its poster nor the leader that included
-//! it can predict its server.
+//! of checkpoint c+2 or later by a running hash of block VRFs that by then holds at least
+//! half a checkpoint of blocks proposed after the job: neither its poster nor the leader
+//! that included it can predict its server. The last leader before a beat can withhold its
+//! block (one extra draw), and a coalition leading every one of those blocks could predict
+//! routes; a threshold beacon would close both.
 
 use crate::params::{ChainParams, Genesis};
 use crate::types::*;
@@ -22,7 +27,7 @@ use pulsar_core::merkle::{leaf_hash, MerkleTree};
 use pulsar_core::ticket::{verify, Ticket};
 use pulsar_crypto::bls::{self, PkBytes};
 use pulsar_crypto::line::{id_commitment, message_x, unmask, verify_opening};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct Grant {
@@ -154,6 +159,8 @@ pub struct Ledger {
     pub vrf_count: u64,
     /// Next checkpoint whose routing beat hasn't run yet.
     pub next_beat: u64,
+    /// Routed jobs by refund deadline (a `vrf_count`, i.e. a count of finalized blocks).
+    pub job_deadlines: BTreeSet<(u64, Hash)>,
     pub committees: BTreeMap<u64, Committee>,
     pub targets: BTreeMap<u64, u64>,
     pub tickets_in_orbit: BTreeMap<u64, Vec<Hash>>,
@@ -196,6 +203,7 @@ impl Ledger {
             vrf_chain: [0; 32],
             vrf_count: 0,
             next_beat: 0,
+            job_deadlines: BTreeSet::new(),
             committees: BTreeMap::new(),
             targets: BTreeMap::new(),
             tickets_in_orbit: BTreeMap::new(),
@@ -212,7 +220,8 @@ impl Ledger {
         l.beacons.insert(0, g.beacon);
         l.beacons.insert(1, hash_of("pulsar v0 beacon", &[&g.beacon, b"orbit 1"]));
         l.committees.insert(0, c0.clone());
-        l.committees.insert(1, Committee { orbit: 1, ..c0 });
+        l.committees.insert(1, Committee { orbit: 1, ..c0.clone() });
+        l.committees.insert(2, Committee { orbit: 2, ..c0 });
         l.targets.insert(0, l.params.initial_target);
         l.targets.insert(1, l.params.initial_target);
         l
@@ -273,6 +282,8 @@ impl Ledger {
                 Err(reason) => events.push(LedgerEvent::TxRejected { reason }),
             }
         }
+        // After this block's results, so a result and its deadline in one block still pays.
+        events.extend(self.refund_overdue());
         self.height = block.header.height;
         self.last_view = block.header.view;
         events
@@ -287,7 +298,10 @@ impl Ledger {
         let mix = self.vrf_mix.get(&k.saturating_sub(1)).copied().unwrap_or([0; 32]);
         let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], &mix]);
         self.beacons.insert(k + 1, beacon_next);
-        let committee = self.build_committee(k + 1);
+        // Frozen now, before any block of orbit k (whose VRFs feed beacon(k+2)) exists.
+        let frozen = self.build_committee(k + 2);
+        self.committees.insert(k + 2, frozen);
+        let committee = &self.committees[&(k + 1)];
         let target = self.next_target(k);
         self.targets.insert(k + 1, target);
         events.push(LedgerEvent::OrbitStarted {
@@ -296,7 +310,6 @@ impl Ledger {
             total_weight: committee.total,
             target,
         });
-        self.committees.insert(k + 1, committee);
         let closed = k.saturating_sub(1);
         let ids = self.tickets_in_orbit.get(&closed).cloned().unwrap_or_default();
         self.ticket_roots.insert(closed, ticket_root(&ids));
@@ -314,36 +327,49 @@ impl Ledger {
         ((current as f64) * factor).min(u64::MAX as f64) as u64
     }
 
-    /// Routing beat of checkpoint `c`: jobs posted two or more checkpoints ago, with at least
-    /// one later block VRF mixed in since, go to a gravity-weighted server of this orbit's
-    /// committee. The VRF chain requirement means an empty checkpoint delays routing instead
-    /// of making it predictable. Overdue routed jobs are refunded.
+    /// Block VRFs a job's routing hash must hold beyond the job's own block: half a
+    /// checkpoint, so many leaders, not one, stand between a job and its server.
+    fn min_route_vrfs(&self) -> u64 {
+        (self.params.checkpoint_views / 2).max(1)
+    }
+
+    /// Routing beat of checkpoint `c`: jobs posted two or more checkpoints ago whose
+    /// routing hash holds enough later block VRFs go to a gravity-weighted server of this
+    /// orbit's committee. If views were skipped, routing waits instead of becoming
+    /// predictable.
     fn route_jobs(&mut self, c: u64) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
         let orbit = self.params.orbit_of(c * self.params.checkpoint_views);
         let (Some(beacon), Some(committee)) = (self.beacons.get(&orbit).copied(), self.committees.get(&orbit).cloned()) else { return events };
-        let (chain, count) = (self.vrf_chain, self.vrf_count);
-        let timeout = self.params.job_timeout_checkpoints;
-        let mut refunds = Vec::new();
+        let (chain, count, need) = (self.vrf_chain, self.vrf_count, self.min_route_vrfs());
+        let deadline = count + self.params.job_timeout_blocks;
         for job in self.jobs.values_mut() {
-            match job.status {
-                JobStatus::Open if job.posted_checkpoint + 2 <= c && job.posted_vrf_count < count => {
-                    let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &chain, &job.id]));
-                    job.status = JobStatus::Routed(server);
-                    job.server = Some(server);
-                    job.routed_checkpoint = c;
-                    events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
-                }
-                JobStatus::Routed(_) if job.routed_checkpoint + timeout <= c => {
-                    job.status = JobStatus::Refunded;
-                    refunds.push((job.poster, job.fee, job.id));
-                }
-                _ => {}
+            if job.status == JobStatus::Open && job.posted_checkpoint + 2 <= c && job.posted_vrf_count + need <= count {
+                let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &chain, &job.id]));
+                job.status = JobStatus::Routed(server);
+                job.server = Some(server);
+                job.routed_checkpoint = c;
+                self.job_deadlines.insert((deadline, job.id));
+                events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
             }
         }
-        for (poster, fee, id) in refunds {
-            self.accounts[poster as usize].balance += fee;
-            events.push(LedgerEvent::JobRefunded { job: id });
+        events
+    }
+
+    /// Refund routed jobs whose server let `job_timeout_blocks` finalized blocks pass.
+    fn refund_overdue(&mut self) -> Vec<LedgerEvent> {
+        let mut events = Vec::new();
+        while let Some(&(deadline, id)) = self.job_deadlines.first() {
+            if deadline > self.vrf_count {
+                break;
+            }
+            self.job_deadlines.pop_first();
+            let Some(job) = self.jobs.get_mut(&id) else { continue };
+            if matches!(job.status, JobStatus::Routed(_)) {
+                job.status = JobStatus::Refunded;
+                self.accounts[job.poster as usize].balance += job.fee;
+                events.push(LedgerEvent::JobRefunded { job: id });
+            }
         }
         events
     }
