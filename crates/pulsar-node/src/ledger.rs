@@ -72,6 +72,8 @@ pub struct ValidatorState {
     pub serves: Vec<u32>,
     pub serve_seq: u64,
     pub routing_bench_until: u64,
+    /// A declaration waiting to take effect: (checkpoint, models).
+    pub pending_serves: Option<(u64, Vec<u32>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -260,6 +262,7 @@ impl Ledger {
                 serves: (0..g.models.len() as u32).collect(),
                 serve_seq: 0,
                 routing_bench_until: 0,
+                pending_serves: None,
             })
             .collect();
         let accounts = g.accounts.iter().map(|a| AccountState { pk: a.pk, balance: a.balance, nonce: 0 }).collect();
@@ -475,6 +478,11 @@ impl Ledger {
         let (Some(beacon), Some(committee)) = (self.beacons.get(&orbit).copied(), self.committees.get(&orbit).cloned()) else { return events };
         let (chain, count, need) = (self.vrf_chain, self.vrf_count, self.min_route_vrfs());
         let deadline = count + self.params.job_timeout_blocks;
+        for v in self.validators.iter_mut() {
+            if v.pending_serves.as_ref().is_some_and(|(at, _)| *at <= c) {
+                v.serves = v.pending_serves.take().unwrap().1;
+            }
+        }
         // Capability-aware: a job goes only to a committee member that declared its model and
         // isn't benched from routing; a job nobody can serve is refunded after the timeout.
         let eligible = |v: &ValidatorState, model: u32| !v.slashed && v.routing_bench_until <= c && v.serves.binary_search(&model).is_ok();
@@ -517,8 +525,11 @@ impl Ledger {
         }
     }
 
-    /// A validator declares the whitelisted models it serves, replacing its previous list.
-    fn serve_models(&mut self, validator: ValidatorId, seq: u64, models: &[u32], sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+    /// A validator declares the whitelisted models it serves, replacing its previous list two
+    /// checkpoints after inclusion. Taking effect at once would let the leader of the last
+    /// block before a routing beat, who can compute that beat's randomness, add or drop
+    /// models in the same block to steer which jobs it gets.
+    fn serve_models(&mut self, validator: ValidatorId, seq: u64, models: &[u32], sig: &[u8; 96], checkpoint: u64) -> Result<Vec<LedgerEvent>, String> {
         let n_models = self.models.len() as u32;
         let val = self.validators.get(validator as usize).ok_or("unknown validator")?;
         if seq != val.serve_seq + 1 {
@@ -534,7 +545,7 @@ impl Ledger {
         serves.sort_unstable();
         serves.dedup();
         let v = &mut self.validators[validator as usize];
-        v.serves = serves;
+        v.pending_serves = Some((checkpoint + 2, serves));
         v.serve_seq = seq;
         Ok(vec![])
     }
@@ -630,7 +641,7 @@ impl Ledger {
             Tx::Transfer { from, to, amount, nonce, sig } => self.transfer(*from, *to, *amount, *nonce, sig),
             Tx::Ticket { miner, bytes } => Ok(vec![self.ticket(*miner, bytes, orbit, false)]),
             Tx::CorrTicket { miner, bytes } => Ok(vec![self.ticket(*miner, bytes, orbit, true)]),
-            Tx::ServeModels { validator, seq, models, sig } => self.serve_models(*validator, *seq, models, sig),
+            Tx::ServeModels { validator, seq, models, sig } => self.serve_models(*validator, *seq, models, sig, checkpoint),
             Tx::JobPost { poster, nonce, model, fee, input_root, input_seed, sig } => {
                 self.job_post(*poster, *nonce, *model, *fee, input_root, *input_seed, sig, checkpoint)
             }

@@ -234,6 +234,28 @@ fn a_job_nobody_serves_is_refunded_and_a_lapsing_server_is_benched() {
 }
 
 #[test]
+fn a_declaration_takes_effect_two_checkpoints_after_inclusion() {
+    // The leader of the block before a routing beat knows that beat's randomness, so a
+    // declaration it includes must not change who is eligible at that beat.
+    let g = two_models();
+    let mut l = Ledger::genesis(&g);
+    apply(&g, &mut l, 1, vec![declare(3, 1, vec![1])]);
+    // Beats run before a block's transactions: the declaration's checkpoint's beat has run.
+    let effective = l.next_beat + 1;
+    assert_eq!(l.validators[3].serves, vec![0, 1], "not yet");
+    let mut view = 1;
+    while l.next_beat <= effective {
+        view += 1;
+        apply(&g, &mut l, view, vec![]);
+        if l.next_beat <= effective {
+            assert_eq!(l.validators[3].serves, vec![0, 1], "not before the second beat after it");
+        }
+    }
+    assert_eq!(l.validators[3].serves, vec![1]);
+    assert!(l.validators[3].pending_serves.is_none());
+}
+
+#[test]
 fn a_job_whose_input_does_not_match_its_root_burns_the_fee() {
     // Otherwise a poster could have honest servers benched for a job nobody can serve.
     let g = genesis();
