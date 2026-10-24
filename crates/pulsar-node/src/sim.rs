@@ -54,6 +54,8 @@ pub struct SimConfig {
     /// Worst-case network adversary: extra delay on honest↔honest messages that cross
     /// between the two honest halves (alternate honest nodes by id). `None` = no control.
     pub partition_delay_ms: Option<u64>,
+    /// Probability that any one message is lost in transit (independent per message).
+    pub drop_rate: f64,
 }
 
 impl SimConfig {
@@ -75,6 +77,7 @@ impl SimConfig {
             job_posts_per_s: vec![],
             users: 4,
             partition_delay_ms: None,
+            drop_rate: 0.0,
         }
     }
 }
@@ -104,6 +107,7 @@ pub struct Sim {
     pub record_trace: bool,
     pub messages: u64,
     pub bytes: u64,
+    pub dropped: u64,
 }
 
 fn kind_of(m: &Msg) -> &'static str {
@@ -149,6 +153,7 @@ impl Sim {
             record_trace: false,
             messages: 0,
             bytes: 0,
+            dropped: 0,
             cfg,
         };
         for i in 0..n as usize {
@@ -195,6 +200,10 @@ impl Sim {
                     delay += extra;
                 }
             }
+        }
+        if self.cfg.drop_rate > 0.0 && self.rng.gen_bool(self.cfg.drop_rate) {
+            self.dropped += 1;
+            return;
         }
         self.seq += 1;
         let id = self.seq;

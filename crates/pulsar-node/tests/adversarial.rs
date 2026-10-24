@@ -63,3 +63,18 @@ fn routed_jobs_settle_with_burn() {
     println!("checkpoints from post to route: {wait:?}");
     assert!(wait.iter().all(|w| *w <= 3), "routing should take two checkpoints, not an orbit");
 }
+
+#[test]
+fn a_lossy_network_stays_safe_and_live() {
+    // 5% of all messages vanish: proposals are re-fetched, certificates arrive from many
+    // peers, and stalled views re-send their nullify votes until they resolve.
+    let mut cfg = SimConfig::small(7);
+    cfg.latency = Latency::Uniform { min: 30, max: 90 };
+    cfg.drop_rate = 0.05;
+    cfg.duration_ms = 30_000;
+    let (sim, r) = run(cfg);
+    println!("dropped {} of {} messages, height {}, finality p50 {} p99 {}", sim.dropped, sim.dropped + sim.messages, r.min_finalized_height, r.finality_ms.p50, r.finality_ms.p99);
+    assert!(sim.dropped > 1_000);
+    assert_eq!(r.safety_violations, 0);
+    assert!(r.min_finalized_height > 30, "the chain keeps finalizing with 5% loss");
+}

@@ -97,19 +97,22 @@ fn bench_handoff() -> Value {
 }
 
 fn bench_sim() -> Value {
-    let runs: Vec<(u16, &str, Latency)> = vec![
-        (7, "const 50 ms", Latency::Constant(50)),
-        (7, "uniform 40-150 ms", Latency::Uniform { min: 40, max: 150 }),
-        (7, "5 regions + 10 ms jitter", regions(7)),
-        (13, "5 regions + 10 ms jitter", regions(13)),
-        (19, "5 regions + 10 ms jitter", regions(19)),
+    let runs: Vec<(u16, &str, Latency, f64)> = vec![
+        (7, "const 50 ms", Latency::Constant(50), 0.0),
+        (7, "uniform 40-150 ms", Latency::Uniform { min: 40, max: 150 }, 0.0),
+        (7, "5 regions + 10 ms jitter", regions(7), 0.0),
+        (13, "5 regions + 10 ms jitter", regions(13), 0.0),
+        (19, "5 regions + 10 ms jitter", regions(19), 0.0),
+        (7, "5 regions + 10 ms jitter, 5% loss", regions(7), 0.05),
+        (13, "5 regions + 10 ms jitter, 5% loss", regions(13), 0.05),
     ];
     let duration = arg("--duration-ms", 60_000u64);
     let rows: Vec<Value> = runs
         .into_iter()
-        .map(|(n, name, lat)| {
+        .map(|(n, name, lat, drop)| {
             let mut cfg = SimConfig::small(n);
             cfg.latency = lat;
+            cfg.drop_rate = drop;
             cfg.duration_ms = duration;
             cfg.mining_jobs_per_s = vec![1.0; n as usize];
             let t0 = Instant::now();
@@ -117,7 +120,7 @@ fn bench_sim() -> Value {
             sim.run();
             let r = sim.report();
             eprintln!("sim n={n} {name}: finality p50 {} ms ({:.0}s wall)", r.finality_ms.p50, t0.elapsed().as_secs_f64());
-            json!({ "validators": n, "latency": name, "report": r })
+            json!({ "validators": n, "latency": name, "drop_rate": drop, "dropped": sim.dropped, "report": r })
         })
         .collect();
     json!({ "bench": "simulated finality (virtual time; network only, compute excluded)", "duration_ms": duration, "runs": rows })
