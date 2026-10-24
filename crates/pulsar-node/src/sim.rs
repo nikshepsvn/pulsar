@@ -12,7 +12,7 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::Serialize;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub enum Latency {
@@ -55,6 +55,8 @@ pub struct SimConfig {
     pub partition_delay_ms: Option<u64>,
     /// Probability that any one message is lost in transit (independent per message).
     pub drop_rate: f64,
+    /// Virtual time one beacon VDF evaluation takes (the devnet's takes about 3.2 s).
+    pub vdf_delay_ms: u64,
 }
 
 impl SimConfig {
@@ -64,6 +66,8 @@ impl SimConfig {
         params.slice = pulsar_core::SliceParams { n: 128, t: 64, r: 64, s: 65, noise: pulsar_core::NoiseKind::PermPath };
         params.initial_target = u64::MAX / 24;
         params.tickets_per_orbit = 24;
+        // Few steps so tests stay fast; the evaluation's duration is modelled by vdf_delay_ms.
+        params.vdf_steps = 1 << 10;
         Self {
             params,
             behaviors: vec![Behavior::Honest; n as usize],
@@ -77,6 +81,7 @@ impl SimConfig {
             users: 4,
             partition_delay_ms: None,
             drop_rate: 0.0,
+            vdf_delay_ms: 3_200,
         }
     }
 }
@@ -89,6 +94,8 @@ enum Event {
     Deliver { to: usize, from: usize, seq: u64 },
     Timer { node: usize, view: View, propose: bool },
     Mine { node: usize },
+    /// The beacon VDF of `orbit` is ready at its `turn`-th evaluator (backups follow).
+    Beacon { orbit: u64, turn: u64 },
     Transfer,
     JobPost { user: usize },
     UserCheck,
@@ -107,6 +114,7 @@ pub struct Sim {
     rng: ChaCha8Rng,
     user_nonce: Vec<u64>,
     mine_round: Vec<u64>,
+    beacons_scheduled: HashSet<u64>,
     /// Every message delivery: (time, from, to, kind) — the attacker's view in timing sims.
     pub trace: Vec<(u64, usize, usize, &'static str, u64)>,
     pub record_trace: bool,
@@ -154,6 +162,7 @@ impl Sim {
             rng,
             user_nonce: vec![0; n as usize + users],
             mine_round: vec![0; n as usize],
+            beacons_scheduled: HashSet::new(),
             trace: Vec::new(),
             record_trace: false,
             messages: 0,
@@ -270,6 +279,7 @@ impl Sim {
                     let outs = self.nodes[to].on_message(self.now, msg);
                     self.dispatch(to, outs);
                     self.serve_jobs(to);
+                    self.schedule_beacon(to);
                 }
             }
             Event::Timer { node, view, propose } => {
@@ -277,7 +287,9 @@ impl Sim {
                 let outs = self.nodes[node].on_timer(self.now, kind);
                 self.dispatch(node, outs);
                 self.serve_jobs(node);
+                self.schedule_beacon(node);
             }
+            Event::Beacon { orbit, turn } => self.post_beacon(orbit, turn),
             Event::Mine { node } => {
                 self.mine(node);
                 let at = self.exp_delay(self.cfg.mining_jobs_per_s[node]);
@@ -343,6 +355,32 @@ impl Sim {
             let outs = self.nodes[i].submit_tx(self.now, tx);
             self.dispatch(i, outs);
         }
+    }
+
+    /// Schedule a beacon VDF once some node's ledger has its input. Evaluation takes
+    /// `vdf_delay_ms` of virtual time, as it would on a devnet core.
+    fn schedule_beacon(&mut self, i: usize) {
+        if let Some((orbit, _)) = self.nodes[i].ledger.pending_beacon() {
+            if self.beacons_scheduled.insert(orbit) {
+                self.push(self.now + self.cfg.vdf_delay_ms, Event::Beacon { orbit, turn: 0 });
+            }
+        }
+    }
+
+    /// The orbit's evaluator for this turn posts the output if the beacon is still missing in
+    /// its ledger; the next evaluator is a backup one evaluation later.
+    fn post_beacon(&mut self, orbit: u64, turn: u64) {
+        let n = self.nodes.len();
+        if turn as usize >= n {
+            return;
+        }
+        let i = ((orbit + turn) % n as u64) as usize;
+        if let Some((o, input)) = self.nodes[i].ledger.pending_beacon().filter(|(o, _)| *o == orbit) {
+            let output = pulsar_crypto::vdf::evaluate(&input, self.cfg.params.vdf_steps);
+            let outs = self.nodes[i].submit_tx(self.now, Tx::Beacon { orbit: o, output });
+            self.dispatch(i, outs);
+        }
+        self.push(self.now + self.cfg.vdf_delay_ms, Event::Beacon { orbit, turn: turn + 1 });
     }
 
     /// Mine a job routed to node `i` as soon as it arrives, as a devnet miner does before its

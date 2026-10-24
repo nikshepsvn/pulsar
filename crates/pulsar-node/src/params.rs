@@ -49,6 +49,11 @@ pub struct ChainParams {
     pub bench_checkpoints: u64,
     pub min_block_ms: u64,
     pub max_txs_per_block: usize,
+    /// Sequential steps of the beacon VDF. Its evaluation must outlast the window in which the
+    /// last leaders of an orbit decide whether to withhold a block (about a view timeout), so
+    /// they can't see the beacon either choice leads to, and fit inside one orbit, during
+    /// which some node evaluates it and posts the output.
+    pub vdf_steps: u64,
     pub slice: SliceParams,
 }
 
@@ -76,6 +81,9 @@ impl ChainParams {
             bench_checkpoints: 10,
             min_block_ms: 150,
             max_txs_per_block: 400,
+            // About 3.2 s on one M3 core (pulsar-bench vdf): over twice the 1.5 s view timeout,
+            // a ninth of a 30 s orbit.
+            vdf_steps: 1 << 22,
             // s a multiple of 32 so the GPU miner tiles Construction T's correction layers.
             slice: SliceParams { n: 512, t: 64, r: 256, s: 288, noise: NoiseKind::PermPath },
         }

@@ -299,6 +299,36 @@ fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: MiningCtx, job_ct
     });
 }
 
+/// A beacon to evaluate: (orbit, VDF input, when this node should start).
+type BeaconCtx = Arc<Mutex<Option<(u64, Hash, u64)>>>;
+
+/// Evaluate beacon VDFs on a background OS thread. Nodes take turns by orbit, each starting
+/// one stagger after the previous, so usually one or a few nodes spend the CPU and the rest
+/// only verify, and every node's turn comes within half an orbit.
+fn spawn_beacon_worker(steps: u64, ctx: BeaconCtx, inbox: mpsc::UnboundedSender<Input>, stop_at: u64) {
+    std::thread::spawn(move || {
+        let mut done = HashSet::new();
+        while now_ms() < stop_at {
+            let work = *ctx.lock().unwrap();
+            match work {
+                Some((orbit, input, start)) if now_ms() >= start && done.insert(orbit) => {
+                    let output = pulsar_crypto::vdf::evaluate(&input, steps);
+                    let _ = inbox.send(Input::LocalTx(Tx::Beacon { orbit, output }));
+                }
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    });
+}
+
+/// When a node starts evaluating a beacon: its turn this orbit times a stagger that fits all n
+/// turns in the first half of the shortest possible orbit, leaving the rest for evaluation.
+fn beacon_start(params: &crate::params::ChainParams, id: u16, n: u16, orbit: u64, now: u64) -> u64 {
+    let turn = (id as u64 + n as u64 - orbit % n as u64) % n as u64;
+    let stagger = params.orbit_views * params.min_block_ms / (2 * n as u64);
+    now + turn * stagger
+}
+
 fn refresh_snapshot(node: &Node, snap: &Arc<Mutex<LightSnapshot>>) {
     let mut s = snap.lock().unwrap();
     s.handoffs = node.handoff_certs.values().cloned().collect();
@@ -336,6 +366,8 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
     let mut node = Node::new(opts.id, &genesis, crate::node::Behavior::Honest);
     let mining_ctx = Arc::new(Mutex::new(None));
     let job_ctx = Arc::new(Mutex::new(None));
+    let beacon_ctx: BeaconCtx = Arc::new(Mutex::new(None));
+    spawn_beacon_worker(genesis.params.vdf_steps, beacon_ctx.clone(), inbox_tx.clone(), stop_at);
     let mining_us = Arc::new(AtomicU64::new(0));
     spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), job_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at, mining_us.clone(), opts.gpu_miner);
     let mut handler_us = 0u64;
@@ -411,6 +443,12 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
         if now >= next_refresh {
             *mining_ctx.lock().unwrap() = node.mining_context();
             *job_ctx.lock().unwrap() = node.job_work();
+            let mut beacon = beacon_ctx.lock().unwrap();
+            *beacon = match (node.ledger.pending_beacon(), *beacon) {
+                (Some((o, input)), Some((seen, _, start))) if seen == o => Some((o, input, start)),
+                (Some((o, input)), _) => Some((o, input, beacon_start(&genesis.params, opts.id, opts.n, o, now))),
+                (None, _) => None,
+            };
             refresh_snapshot(&node, &snap);
             next_refresh = now + 250;
         }
@@ -418,6 +456,7 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
     refresh_snapshot(&node, &snap);
     let mut metrics = node.metrics.clone();
     metrics.tickets_by_kind = node.ticket_kinds();
+    (metrics.beacons_by_vdf, metrics.beacons_by_fallback) = (node.ledger.beacons_by_vdf, node.ledger.beacons_by_fallback);
     metrics.handler_us = handler_us;
     metrics.mining_us = mining_us.load(Ordering::Relaxed);
     metrics.run_ms = now_ms() - run_start;

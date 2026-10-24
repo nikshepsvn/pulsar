@@ -175,6 +175,7 @@ fn summarize(metrics: &[Metrics], light: serde_json::Value) -> serde_json::Value
     json!({
         "nodes_reporting": metrics.len(),
         "tickets_by_kind": metrics.first().map(|m| m.tickets_by_kind),
+        "beacons": metrics.first().map(|m| json!({ "from_vdf": m.beacons_by_vdf, "fallback": m.beacons_by_fallback })),
         "final_heights": heights,
         "height_disagreements": disagreements,
         "finality_ms": Dist::of(fin),

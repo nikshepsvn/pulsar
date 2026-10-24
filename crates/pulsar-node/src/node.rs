@@ -92,6 +92,11 @@ pub struct Metrics {
     /// chunks, and a routed job's correction layers.
     #[serde(default)]
     pub tickets_by_kind: TicketKinds,
+    /// Beacons this node's ledger fixed from a posted VDF output, and from the fallback.
+    #[serde(default)]
+    pub beacons_by_vdf: u64,
+    #[serde(default)]
+    pub beacons_by_fallback: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -496,16 +501,14 @@ impl Node {
         let Some(beacon) = self.ledger.beacon(orbit) else { return };
         let beacon_vrf = self.ident.key.sign(&beacon_vrf_message(orbit, v, &beacon));
         let pending: HashSet<Hash> = self.unfinalized_tx_hashes();
-        let txs: Vec<Tx> = self
-            .mempool
-            .iter()
-            .filter(|t| {
-                let h = tx_hash(t);
-                !pending.contains(&h) && !self.final_txs.contains(&h)
-            })
-            .take(self.params.max_txs_per_block)
-            .cloned()
-            .collect();
+        // A beacon output goes first, so a full mempool can't hold it out of a block.
+        let fresh = |t: &&Tx| {
+            let h = tx_hash(t);
+            !pending.contains(&h) && !self.final_txs.contains(&h)
+        };
+        let beacon = self.mempool.iter().filter(fresh).find(|t| matches!(t, Tx::Beacon { .. }));
+        let rest = self.mempool.iter().filter(fresh).filter(|t| !matches!(t, Tx::Beacon { .. }));
+        let txs: Vec<Tx> = beacon.into_iter().chain(rest).take(self.params.max_txs_per_block).cloned().collect();
         self.proposed.insert(v);
         let make = |txs: Vec<Tx>, salt: u64| -> Block {
             let header = Header { height, view: v, parent: ph, parent_view: pv, proposer: self.id, tx_root: tx_root(&txs), time_ms: self.now_ms + salt, beacon_vrf };
@@ -1008,13 +1011,17 @@ impl Node {
         let checked = match &tx {
             Tx::Ticket { miner, bytes } => Some(self.ledger.check_ticket(*miner, bytes, orbit)),
             Tx::CorrTicket { miner, bytes } => Some(self.ledger.check_corr_ticket(*miner, bytes, orbit)),
+            // A beacon output is checked once here, so a bad one is never relayed or included,
+            // and a repeat costs a lookup.
+            Tx::Beacon { orbit, output } => Some(self.ledger.check_beacon(*orbit, output).map(|_| h)),
             _ => None,
         };
         if let Some(checked) = checked {
             if let Err(reason) = checked {
                 // Remember definite failures so a resent forgery costs a lookup, not a
-                // verification. A beacon this ledger doesn't know yet may become valid.
-                if !reason.starts_with("stale or unknown beacon") {
+                // verification. A beacon or VDF input this ledger doesn't know yet may become
+                // valid once it catches up.
+                if !reason.starts_with("stale or unknown beacon") && !reason.starts_with("no VDF input") {
                     if self.bad_tickets.len() >= 100_000 {
                         self.bad_tickets.clear();
                     }

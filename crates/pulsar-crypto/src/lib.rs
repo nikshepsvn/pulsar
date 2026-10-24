@@ -2,5 +2,6 @@
 
 pub mod bls;
 pub mod line;
+pub mod vdf;
 
 pub use curve25519_dalek::scalar::Scalar;

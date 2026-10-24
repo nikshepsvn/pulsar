@@ -2,6 +2,7 @@
 //!   pulsar-bench verify   --out FILE   ticket verification cost (one CPU core)
 //!   pulsar-bench handoff  --out FILE   light-client bytes per handoff and per year
 //!   pulsar-bench sim      --out FILE   simulated finality across latency models and sizes
+//!   pulsar-bench vdf      --out FILE   beacon VDF: evaluation and verification time per step
 
 use pulsar_core::matrix::sample_matrix;
 use pulsar_core::telescoped::{telescope, verify_corr, LAYERS};
@@ -70,6 +71,27 @@ fn bench_verify() -> Value {
         rows.push(row("correction", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify_corr(t, &p, u64::MAX, &job.a, &job.b).unwrap(); })));
     }
     json!({ "bench": "ticket verification, one CPU core", "cases": rows })
+}
+
+/// The beacon VDF on one core: evaluation is sequential square roots, verification one
+/// squaring per step; the ratio is what lets every node check what one node computed.
+fn bench_vdf() -> Value {
+    use pulsar_crypto::vdf;
+    let rows: Vec<Value> = [1u64 << 14, 1 << 16, 1 << 18]
+        .into_iter()
+        .map(|steps| {
+            let seed = [steps as u8; 32];
+            let t0 = Instant::now();
+            let y = vdf::evaluate(&seed, steps);
+            let eval_s = t0.elapsed().as_secs_f64();
+            let t1 = Instant::now();
+            assert!(vdf::verify(&seed, steps, &y));
+            let verify_s = t1.elapsed().as_secs_f64();
+            json!({ "steps": steps, "evaluate_s": eval_s, "verify_s": verify_s, "ratio": eval_s / verify_s,
+                    "evaluate_us_per_step": eval_s * 1e6 / steps as f64 })
+        })
+        .collect();
+    json!({ "bench": "Sloth VDF over 2^127 - 1, one CPU core", "rows": rows })
 }
 
 fn bench_handoff() -> Value {
@@ -158,8 +180,9 @@ fn main() {
         "verify" => bench_verify(),
         "handoff" => bench_handoff(),
         "sim" => bench_sim(),
+        "vdf" => bench_vdf(),
         _ => {
-            eprintln!("usage: pulsar-bench verify|handoff|sim [--out FILE]");
+            eprintln!("usage: pulsar-bench verify|handoff|sim|vdf [--out FILE]");
             std::process::exit(2);
         }
     };

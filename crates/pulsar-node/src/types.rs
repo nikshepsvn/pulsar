@@ -172,9 +172,11 @@ pub enum Tx {
     },
     /// A winning slice ticket mined by validator `miner`.
     Ticket { miner: ValidatorId, bytes: Vec<u8> },
-    /// A winning slice of a correction layer (Construction T): the noise correction is mined
-    /// work too, so a miner that skips it loses those tickets.
+    /// A winning slice of a routed job's correction layer (Construction T): the job's noise
+    /// correction is mined work too.
     CorrTicket { miner: ValidatorId, bytes: Vec<u8> },
+    /// The VDF output that fixes an orbit's beacon. Anyone may post it; the ledger checks it.
+    Beacon { orbit: u64, output: [u8; 16] },
     /// A validator's declaration of the whitelisted models it serves (replaces the last one).
     ServeModels {
         validator: ValidatorId,

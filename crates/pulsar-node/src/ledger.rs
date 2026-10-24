@@ -226,6 +226,14 @@ pub struct Ledger {
     /// Orbits up to and including this one have their beacon/committee/target fixed.
     pub known_orbit: u64,
     pub beacons: BTreeMap<u64, Hash>,
+    /// Beacon VDFs by the orbit at whose start their output is used: the input for orbit k is
+    /// fixed when orbit k−1 starts (from beacon(k−1) and orbit k−2's VRFs), and a node posts
+    /// the output during orbit k−1.
+    pub vdf_inputs: BTreeMap<u64, Hash>,
+    pub vdf_outputs: BTreeMap<u64, [u8; 16]>,
+    /// Beacons fixed from a posted VDF output, and from the fallback.
+    pub beacons_by_vdf: u64,
+    pub beacons_by_fallback: u64,
     /// Running hash of the VRF outputs of every finalized block, per orbit (beacons).
     pub vrf_mix: BTreeMap<u64, Hash>,
     /// Running hash of every finalized block's VRF output and how many it holds (routing).
@@ -287,6 +295,10 @@ impl Ledger {
             last_view: 0,
             known_orbit: 1,
             beacons: BTreeMap::new(),
+            vdf_inputs: BTreeMap::new(),
+            vdf_outputs: BTreeMap::new(),
+            beacons_by_vdf: 0,
+            beacons_by_fallback: 0,
             vrf_mix: BTreeMap::new(),
             vrf_chain: [0; 32],
             vrf_count: 0,
@@ -427,8 +439,19 @@ impl Ledger {
         self.vrf_mix.insert(orbit, hash_of("pulsar v0 vrf mix", &[&mix, &vrf]));
         self.vrf_chain = hash_of("pulsar v0 vrf chain", &[&self.vrf_chain, &vrf]);
         self.vrf_count += 1;
+        // A VDF check costs every node tens of milliseconds, so a block gets at most one: a
+        // leader can't make the network pay for a pile of bad outputs.
+        let mut vdf_checked = false;
         for tx in &block.txs {
-            match self.apply_tx(tx, orbit, checkpoint) {
+            let result = match tx {
+                Tx::Beacon { .. } if vdf_checked => Err("one beacon output per block".into()),
+                Tx::Beacon { .. } => {
+                    vdf_checked = true;
+                    self.apply_tx(tx, orbit, checkpoint)
+                }
+                _ => self.apply_tx(tx, orbit, checkpoint),
+            };
+            match result {
                 Ok(mut ev) => events.append(&mut ev),
                 Err(reason) => events.push(LedgerEvent::TxRejected { reason }),
             }
@@ -444,11 +467,27 @@ impl Ledger {
     fn start_orbit(&mut self, k: u64) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
         // VRFs are checked when a block is proposed and are unique, so no leader can grind
-        // this; the last leader of orbit k−1 can withhold its block, about one bit of bias
-        // per orbit. A threshold beacon would remove that.
-        let mix = self.vrf_mix.get(&k.saturating_sub(1)).copied().unwrap_or([0; 32]);
-        let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], &mix]);
+        // them, but the last leaders of an orbit could withhold blocks to choose between
+        // mixes. So the mix goes through a VDF whose evaluation outlasts their decision: the
+        // input fixed one orbit ago, its output posted during the orbit that just ended. The
+        // beacon is fixed here, as early as before, so the chain never waits for the VDF; if
+        // nobody posted an output for a whole orbit, a fallback keeps it live, with the
+        // withholding bias back for that orbit.
+        let entropy: [u8; 16] = match (self.vdf_inputs.remove(&k), self.vdf_outputs.remove(&k)) {
+            (Some(_), Some(output)) => {
+                self.beacons_by_vdf += 1;
+                output
+            }
+            (Some(input), None) => {
+                self.beacons_by_fallback += 1;
+                hash_of("pulsar v1 beacon vdf fallback", &[&input])[..16].try_into().unwrap()
+            }
+            (None, _) => [0; 16], // orbit 1: no VRFs before genesis to draw from
+        };
+        let beacon_next = hash_of("pulsar v1 beacon", &[&self.beacons[&k], &entropy]);
         self.beacons.insert(k + 1, beacon_next);
+        let mix = self.vrf_mix.get(&k.saturating_sub(1)).copied().unwrap_or([0; 32]);
+        self.vdf_inputs.insert(k + 1, hash_of("pulsar v1 beacon vdf input", &[&self.beacons[&k], &mix]));
         // Frozen now, before any block of orbit k (whose VRFs feed beacon(k+2)) exists.
         let frozen = self.build_committee(k + 2);
         self.committees.insert(k + 2, frozen);
@@ -466,6 +505,30 @@ impl Ledger {
         self.ticket_roots.insert(closed, ticket_root(&ids));
         self.known_orbit = k + 1;
         events
+    }
+
+    /// The beacon VDF still waiting for its output: (orbit it is due at, input).
+    pub fn pending_beacon(&self) -> Option<(u64, Hash)> {
+        self.vdf_inputs.iter().find(|(o, _)| !self.vdf_outputs.contains_key(o)).map(|(o, i)| (*o, *i))
+    }
+
+    /// Everything that makes a beacon output acceptable, without changing state. Cheap
+    /// refusals come first; the check itself costs one squaring per step.
+    pub fn check_beacon(&self, orbit: u64, output: &[u8; 16]) -> Result<(), String> {
+        if self.vdf_outputs.contains_key(&orbit) {
+            return Err("beacon output already posted".into());
+        }
+        let input = self.vdf_inputs.get(&orbit).ok_or("no VDF input for this orbit")?;
+        if !pulsar_crypto::vdf::verify(input, self.params.vdf_steps, output) {
+            return Err("wrong VDF output".into());
+        }
+        Ok(())
+    }
+
+    fn post_beacon(&mut self, orbit: u64, output: &[u8; 16]) -> Result<Vec<LedgerEvent>, String> {
+        self.check_beacon(orbit, output)?;
+        self.vdf_outputs.insert(orbit, *output);
+        Ok(vec![])
     }
 
     /// Aim for `tickets_per_orbit`: scale the target by desired/actual of the last full
@@ -674,6 +737,7 @@ impl Ledger {
             Tx::JobFraud { job, challenger, row, sig } => self.job_fraud(job, *challenger, row, sig),
             Tx::Seal(seal) => self.seal(seal, orbit),
             Tx::Evidence(ev) => self.evidence(ev),
+            Tx::Beacon { orbit, output } => self.post_beacon(*orbit, output),
         }
     }
 
