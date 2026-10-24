@@ -5,6 +5,8 @@
 
 use blst::min_pk::{AggregateSignature, PublicKey, SecretKey, Signature};
 use blst::BLST_ERROR;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 const DST: &[u8] = b"BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_";
 
@@ -42,8 +44,27 @@ pub fn vrf_output(proof: &SigBytes) -> [u8; 32] {
     *blake3::Hasher::new_derive_key("pulsar v0 vrf output").update(proof).finalize().as_bytes()
 }
 
+/// Decompressing a key and checking its subgroup costs about as much as a signature check,
+/// and nodes see the same few committee keys on every vote, so parsed keys are cached.
+/// Bounded: cleared when full, so unknown keys can't grow it without limit.
+const PK_CACHE_MAX: usize = 100_000;
+
+fn pk_cache() -> &'static Mutex<HashMap<PkBytes, PublicKey>> {
+    static CACHE: OnceLock<Mutex<HashMap<PkBytes, PublicKey>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn pk(bytes: &PkBytes) -> Option<PublicKey> {
-    PublicKey::uncompress(bytes).ok().filter(|p| p.validate().is_ok())
+    if let Some(p) = pk_cache().lock().unwrap().get(bytes) {
+        return Some(*p);
+    }
+    let parsed = PublicKey::uncompress(bytes).ok().filter(|p| p.validate().is_ok())?;
+    let mut cache = pk_cache().lock().unwrap();
+    if cache.len() >= PK_CACHE_MAX {
+        cache.clear();
+    }
+    cache.insert(*bytes, parsed);
+    Some(parsed)
 }
 
 fn sig(bytes: &SigBytes) -> Option<Signature> {
@@ -61,10 +82,12 @@ pub fn verify_vrf(pk_bytes: &PkBytes, msg: &[u8], proof: &SigBytes) -> Option<[u
     verify(pk_bytes, msg, proof).then(|| vrf_output(proof))
 }
 
+/// Sum of signatures. Parts are not subgroup-checked one by one: every aggregate is
+/// subgroup-checked when it is verified, which is all a certificate needs.
 pub fn aggregate(sigs: &[SigBytes]) -> Option<SigBytes> {
     let parsed: Vec<Signature> = sigs.iter().map(sig).collect::<Option<_>>()?;
     let refs: Vec<&Signature> = parsed.iter().collect();
-    AggregateSignature::aggregate(&refs, true).ok().map(|a| a.to_signature().compress())
+    AggregateSignature::aggregate(&refs, false).ok().map(|a| a.to_signature().compress())
 }
 
 /// All `pks` signed the same `msg`; `agg` is their aggregate.

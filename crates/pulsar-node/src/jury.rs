@@ -109,10 +109,11 @@ pub fn vote(seat: &SeatSecret, block: &Hash) -> JuryVote {
     JuryVote { checkpoint: seat.checkpoint, checkpoint_salt: seat.salt, block: *block, nullifier: seat.nullifier, opening: seat.line.open(&x) }
 }
 
-/// Seats this vote carries, if its seal attestation and line opening both check out.
+/// Seats this vote carries, if its line opening checks out against `seal`. The seal must
+/// come from the ledger, which checked its attestation once when it was posted.
 pub fn verify_vote(v: &JuryVote, seal: &Seal, params: &ChainParams) -> Option<u32> {
     let in_orbit = v.checkpoint.checked_mul(params.checkpoint_views).map(|cv| params.orbit_of(cv) == seal.orbit).unwrap_or(false);
-    if !in_orbit || checkpoint_commit(v.checkpoint, &v.checkpoint_salt) != seal.checkpoint_commit || !seal_attested(seal) {
+    if !in_orbit || checkpoint_commit(v.checkpoint, &v.checkpoint_salt) != seal.checkpoint_commit {
         return None;
     }
     let x = message_x(&jury_message(v.checkpoint, &v.block));

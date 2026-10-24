@@ -87,7 +87,12 @@ struct Sent {
     notarize: Vec<Hash>,
     nullify: bool,
     finalize: Vec<Hash>,
+    /// This node's own signatures, so its votes count as checked when they loop back.
+    sigs: Vec<(VoteKind, Hash, [u8; 96])>,
 }
+
+/// A vote and whether its signature has been checked on its own.
+type Tallied = (Vote, bool);
 
 pub struct Node {
     pub id: ValidatorId,
@@ -105,7 +110,7 @@ pub struct Node {
     notarized: BTreeMap<View, (Hash, Cert)>,
     nullified: BTreeMap<View, Cert>,
     pub finalized_certs: BTreeMap<u64, Cert>,
-    votes: HashMap<(View, VoteKind), BTreeMap<ValidatorId, Vec<Vote>>>,
+    votes: HashMap<(View, VoteKind), BTreeMap<ValidatorId, Vec<Tallied>>>,
     sent: HashMap<View, Sent>,
     relayed: HashSet<(View, VoteKind, Hash)>,
     proposed: HashSet<View>,
@@ -486,6 +491,7 @@ impl Node {
             VoteKind::Finalize => s.finalize.push(block),
         }
         let sig = self.ident.key.sign(&vote_message(kind, v, &block));
+        s.sigs.push((kind, block, sig));
         let vote = Vote { kind, view: v, block, voter: self.id, sig };
         match self.split_targets(v, &block, kind) {
             Some(targets) => targets.into_iter().for_each(|to| out.push(Out::SendTo(to, Msg::Vote(vote.clone())))),
@@ -515,46 +521,101 @@ impl Node {
 
     // ---------------------------------------------------------------- votes & certs
 
+    /// Votes are tallied before their signatures are checked. When a block's backers reach a
+    /// quorum, their signatures are checked together as one aggregate (two pairings, not two
+    /// per vote); only if that fails is each checked and forgeries dropped. A vote that
+    /// conflicts with a stored one is checked at once: a second block is equivocation, and a
+    /// second signature for the same block means one is forged (BLS signatures are unique).
     fn on_vote(&mut self, vote: Vote, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
         let Some(c) = self.committee(vote.view).cloned() else {
             self.defer_view(vote.view, Msg::Vote(vote));
             return;
         };
         let Some(idx) = c.index_of(vote.voter) else { return };
+        let pk = c.members[idx].pk;
+        let own = vote.voter == self.id && self.sent.get(&vote.view).map(|s| s.sigs.contains(&(vote.kind, vote.block, vote.sig))).unwrap_or(false);
+        let genuine = |v: &Vote| bls::verify(&pk, &vote_message(v.kind, v.view, &v.block), &v.sig);
         let entry = self.votes.entry((vote.view, vote.kind)).or_default().entry(vote.voter).or_default();
-        if entry.iter().any(|e| e.block == vote.block) {
-            return;
-        }
-        if !bls::verify(&c.members[idx].pk, &vote_message(vote.kind, vote.view, &vote.block), &vote.sig) {
-            return;
+        let mut equivocation = None;
+        match entry.iter().position(|(e, _)| e.block == vote.block) {
+            Some(i) if entry[i].0.sig == vote.sig => return,
+            Some(i) => {
+                if entry[i].1 || !(own || genuine(&vote)) {
+                    return;
+                }
+                entry[i] = (vote.clone(), true);
+            }
+            None if vote.kind != VoteKind::Nullify && !entry.is_empty() => {
+                if !(own || genuine(&vote)) {
+                    return;
+                }
+                let (prev, checked) = entry[0].clone();
+                if checked || genuine(&prev) {
+                    entry[0].1 = true;
+                    equivocation = Some(prev);
+                } else {
+                    entry.remove(0);
+                }
+                entry.push((vote.clone(), true));
+            }
+            None => entry.push((vote.clone(), own)),
         }
         // Two signed votes for different blocks in one view: provable equivocation.
-        if vote.kind != VoteKind::Nullify {
-            if let Some(prev) = entry.first().cloned() {
-                let ev = Tx::Evidence(Evidence::DoubleVote(prev, vote.clone()));
-                if self.mempool_seen.insert(tx_hash(&ev)) {
-                    self.mempool.push_back(ev.clone());
-                    self.metrics.evidence_sent += 1;
-                    out.push(Out::Broadcast(Msg::Tx(ev)));
-                }
+        if let Some(prev) = equivocation {
+            let ev = Tx::Evidence(Evidence::DoubleVote(prev, vote.clone()));
+            if self.mempool_seen.insert(tx_hash(&ev)) {
+                self.mempool.push_back(ev.clone());
+                self.metrics.evidence_sent += 1;
+                out.push(Out::Broadcast(Msg::Tx(ev)));
             }
         }
-        entry.push(vote.clone());
-        let (v, kind, block) = (vote.view, vote.kind, vote.block);
-        let backers: Vec<Vote> = self.votes[&(v, kind)]
-            .values()
-            .filter_map(|vs| vs.iter().find(|x| x.block == block).cloned())
-            .collect();
-        let weight: u64 = backers.iter().map(|x| c.weight_of(x.voter)).sum();
-        if weight < c.quorum() {
+        self.tally(vote.view, vote.kind, vote.block, &c, out, queue);
+    }
+
+    fn backers(&self, v: View, kind: VoteKind, block: &Hash) -> Vec<Tallied> {
+        self.votes.get(&(v, kind)).map(|by| by.values().filter_map(|vs| vs.iter().find(|(x, _)| x.block == *block).cloned()).collect()).unwrap_or_default()
+    }
+
+    /// Certify `block` once its backers hold a quorum: one aggregate check covers every
+    /// unchecked signature; if it fails, check each, drop forgeries and try once more.
+    fn tally(&mut self, v: View, kind: VoteKind, block: Hash, c: &Committee, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        if self.relayed.contains(&(v, kind, block)) {
             return;
         }
-        let mut bits = vec![0u8; c.members.len().div_ceil(8)];
-        backers.iter().for_each(|x| bitmap_set(&mut bits, c.index_of(x.voter).unwrap()));
-        let sigs: Vec<[u8; 96]> = backers.iter().map(|x| x.sig).collect();
-        let Some(agg) = bls::aggregate(&sigs) else { return };
-        let cert = Cert { kind, view: v, block, signers: bits, agg };
-        self.apply_cert(cert, out, queue);
+        let msg = vote_message(kind, v, &block);
+        for attempt in 0..2 {
+            let set = self.backers(v, kind, &block);
+            if set.iter().map(|(x, _)| c.weight_of(x.voter)).sum::<u64>() < c.quorum() {
+                return;
+            }
+            let sigs: Vec<[u8; 96]> = set.iter().map(|(x, _)| x.sig).collect();
+            let pks: Vec<_> = set.iter().map(|(x, _)| c.members[c.index_of(x.voter).unwrap()].pk).collect();
+            let all_checked = set.iter().all(|(_, ok)| *ok);
+            if let Some(agg) = bls::aggregate(&sigs).filter(|a| all_checked || bls::verify_aggregate(&pks, &msg, a)) {
+                let mut bits = vec![0u8; c.members.len().div_ceil(8)];
+                set.iter().for_each(|(x, _)| bitmap_set(&mut bits, c.index_of(x.voter).unwrap()));
+                self.apply_cert(Cert { kind, view: v, block, signers: bits, agg }, out, queue);
+                return;
+            }
+            if attempt == 0 {
+                self.check_each(v, kind, &block, c, &msg);
+            }
+        }
+    }
+
+    /// Check every unchecked vote for `block` on its own and drop the ones that fail.
+    fn check_each(&mut self, v: View, kind: VoteKind, block: &Hash, c: &Committee, msg: &[u8]) {
+        let Some(by) = self.votes.get_mut(&(v, kind)) else { return };
+        for (voter, vs) in by.iter_mut() {
+            let Some(pk) = c.index_of(*voter).map(|i| c.members[i].pk) else { continue };
+            vs.retain_mut(|(x, ok)| {
+                if x.block != *block || *ok {
+                    return true;
+                }
+                *ok = bls::verify(&pk, msg, &x.sig);
+                *ok
+            });
+        }
     }
 
     fn on_cert(&mut self, cert: Cert, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
