@@ -231,7 +231,7 @@ impl Ledger {
         let mut events = Vec::new();
         let orbit = self.orbit_of(block.header.view);
         while self.known_orbit <= orbit {
-            events.extend(self.start_orbit(self.known_orbit, &block.header.hash()));
+            events.extend(self.start_orbit(self.known_orbit, &block.header.beacon_vrf));
         }
         for tx in &block.txs {
             match self.apply_tx(tx, orbit) {
@@ -245,11 +245,13 @@ impl Ledger {
     }
 
     /// First finalized block of orbit k seen: fix everything orbit k+1 needs.
-    fn start_orbit(&mut self, k: u64, trigger: &Hash) -> Vec<LedgerEvent> {
+    fn start_orbit(&mut self, k: u64, trigger_vrf: &[u8; 96]) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
-        // STUB: the beacon is a hash chain over finalized blocks. The leader of the trigger
-        // block could grind it; production uses a threshold signature (unique, unbiasable).
-        let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], trigger]);
+        // The next beacon folds in the VRF of the block that opens orbit k (checked when the
+        // block was proposed). The VRF is unique, so its leader can't grind the beacon; it can
+        // only withhold the block and let the next leader's VRF count instead, which biases
+        // the beacon by about one choice per orbit. A threshold beacon would remove that.
+        let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], &bls::vrf_output(trigger_vrf)]);
         self.beacons.insert(k + 1, beacon_next);
         let committee = self.build_committee(k + 1);
         let target = self.next_target(k);

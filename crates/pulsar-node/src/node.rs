@@ -130,7 +130,7 @@ pub struct Node {
 }
 
 fn genesis_header() -> Header {
-    Header { height: 0, view: 0, parent: [0; 32], parent_view: 0, proposer: 0, tx_root: [0; 32], time_ms: 0 }
+    Header { height: 0, view: 0, parent: [0; 32], parent_view: 0, proposer: 0, tx_root: [0; 32], time_ms: 0, beacon_vrf: [0; 96] }
 }
 
 pub fn tx_root(txs: &[Tx]) -> Hash {
@@ -337,6 +337,9 @@ impl Node {
         let Some((pv, ph)) = self.best_parent(v) else { return };
         let Some(parent) = self.blocks.get(&ph) else { return };
         let height = parent.header.height + 1;
+        let orbit = self.params.orbit_of(v);
+        let Some(beacon) = self.ledger.beacon(orbit) else { return };
+        let beacon_vrf = self.ident.key.sign(&beacon_vrf_message(orbit, &beacon));
         let pending: HashSet<Hash> = self.unfinalized_tx_hashes();
         let txs: Vec<Tx> = self
             .mempool
@@ -350,7 +353,7 @@ impl Node {
             .collect();
         self.proposed.insert(v);
         let make = |txs: Vec<Tx>, salt: u64| -> Block {
-            let header = Header { height, view: v, parent: ph, parent_view: pv, proposer: self.id, tx_root: tx_root(&txs), time_ms: self.now_ms + salt };
+            let header = Header { height, view: v, parent: ph, parent_view: pv, proposer: self.id, tx_root: tx_root(&txs), time_ms: self.now_ms + salt, beacon_vrf };
             Block { header, txs }
         };
         let block = make(txs, 0);
@@ -408,7 +411,9 @@ impl Node {
             return;
         }
         let pk = &self.committee(v).unwrap().members[self.committee(v).unwrap().index_of(leader).unwrap()].pk;
-        if !bls::verify(pk, &hash, &sig) {
+        let orbit = self.params.orbit_of(v);
+        let beacon_ok = self.ledger.beacon(orbit).map(|b| bls::verify(pk, &beacon_vrf_message(orbit, &b), &block.header.beacon_vrf)).unwrap_or(false);
+        if !beacon_ok || !bls::verify(pk, &hash, &sig) {
             return;
         }
         self.blocks.insert(hash, block);
@@ -701,7 +706,6 @@ impl Node {
     /// Anything that can't be authenticated yet (certificates, jury votes) is not deferred.
     fn defer(&mut self, m: Msg) {
         const BACKSTOP: usize = 100_000;
-        let prefix = |h: &Hash| u64::from_le_bytes(h[..8].try_into().unwrap());
         let kind_code = |k: VoteKind| match k {
             VoteKind::Notarize => 0u64,
             VoteKind::Nullify => 1,

@@ -31,6 +31,17 @@ pub struct Header {
     pub proposer: ValidatorId,
     pub tx_root: Hash,
     pub time_ms: u64,
+    /// The proposer's VRF on its orbit's beacon. A BLS signature is unique per key and
+    /// message, so the leader whose block opens an orbit can withhold it but can't grind it.
+    #[serde(with = "BigArray")]
+    pub beacon_vrf: SigBytes,
+}
+
+pub fn beacon_vrf_message(orbit: u64, beacon: &Hash) -> Vec<u8> {
+    let mut m = b"pulsar v0 beacon contribution".to_vec();
+    m.extend_from_slice(&orbit.to_le_bytes());
+    m.extend_from_slice(beacon);
+    m
 }
 
 impl Header {
