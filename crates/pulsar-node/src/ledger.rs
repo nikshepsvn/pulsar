@@ -440,15 +440,16 @@ impl Ledger {
         self.vrf_chain = hash_of("pulsar v0 vrf chain", &[&self.vrf_chain, &vrf]);
         self.vrf_count += 1;
         // A VDF check costs every node tens of milliseconds, so a block gets at most one: a
-        // leader can't make the network pay for a pile of bad outputs.
+        // leader can't make the network pay for a pile of bad outputs. Only a validly signed
+        // post for an orbit still waiting uses it, so unsigned junk can't crowd out a real one.
         let mut vdf_checked = false;
         for tx in &block.txs {
             let result = match tx {
                 Tx::Beacon { .. } if vdf_checked => Err("one beacon output per block".into()),
-                Tx::Beacon { .. } => {
+                Tx::Beacon { orbit, output, poster, sig } => self.check_beacon_poster(*orbit, output, *poster, sig).and_then(|_| {
                     vdf_checked = true;
-                    self.apply_tx(tx, orbit, checkpoint)
-                }
+                    self.post_beacon(*orbit, output)
+                }),
                 _ => self.apply_tx(tx, orbit, checkpoint),
             };
             match result {
@@ -540,8 +541,8 @@ impl Ledger {
         Ok(())
     }
 
-    fn post_beacon(&mut self, orbit: u64, output: &[u8; 16], poster: ValidatorId, sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
-        self.check_beacon_poster(orbit, output, poster, sig)?;
+    /// Record a beacon output whose post `apply_block` already checked.
+    fn post_beacon(&mut self, orbit: u64, output: &[u8; 16]) -> Result<Vec<LedgerEvent>, String> {
         self.check_beacon(orbit, output)?;
         self.vdf_outputs.insert(orbit, *output);
         Ok(vec![])
@@ -753,7 +754,7 @@ impl Ledger {
             Tx::JobFraud { job, challenger, row, sig } => self.job_fraud(job, *challenger, row, sig),
             Tx::Seal(seal) => self.seal(seal, orbit),
             Tx::Evidence(ev) => self.evidence(ev),
-            Tx::Beacon { orbit, output, poster, sig } => self.post_beacon(*orbit, output, *poster, sig),
+            Tx::Beacon { orbit, output, poster, sig } => self.check_beacon_poster(*orbit, output, *poster, sig).and_then(|_| self.post_beacon(*orbit, output)),
         }
     }
 

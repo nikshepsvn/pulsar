@@ -166,10 +166,12 @@ pub struct Node {
     mempool_seen: HashSet<Hash>,
     /// Tickets that failed for good (bounded), so a resent forgery is not verified again.
     bad_tickets: HashSet<Hash>,
-    /// (orbit, validator) pairs whose beacon post got its one VDF check, and orbits whose
-    /// output this node already holds: anything more is refused without the check.
+    /// (orbit, validator) pairs whose beacon post got its one VDF check, and the valid post
+    /// this node holds for each orbit still waiting. A VDF output is unique, so with one in
+    /// hand any other output is refused unchecked; the held post is proposed until the ledger
+    /// has it, so one leader can't bury it.
     beacon_tries: BTreeSet<(u64, ValidatorId)>,
-    beacon_known: BTreeSet<u64>,
+    beacon_valid: BTreeMap<u64, Tx>,
     final_txs: HashSet<Hash>,
     submitted: HashMap<Hash, u64>,
     seats: HashMap<u64, SeatSecret>,
@@ -313,7 +315,7 @@ impl Node {
             mempool_seen: HashSet::new(),
             bad_tickets: HashSet::new(),
             beacon_tries: BTreeSet::new(),
-            beacon_known: BTreeSet::new(),
+            beacon_valid: BTreeMap::new(),
             final_txs: HashSet::new(),
             submitted: HashMap::new(),
             seats: HashMap::new(),
@@ -507,12 +509,13 @@ impl Node {
         let Some(beacon) = self.ledger.beacon(orbit) else { return };
         let beacon_vrf = self.ident.key.sign(&beacon_vrf_message(orbit, v, &beacon));
         let pending: HashSet<Hash> = self.unfinalized_tx_hashes();
-        // A beacon output goes first, so a full mempool can't hold it out of a block.
+        // The valid beacon post this node holds goes first, and again in every block until the
+        // ledger has an output, even if an earlier block carried it unchecked behind a bad one.
         let fresh = |t: &&Tx| {
             let h = tx_hash(t);
             !pending.contains(&h) && !self.final_txs.contains(&h)
         };
-        let beacon = self.mempool.iter().filter(fresh).find(|t| matches!(t, Tx::Beacon { .. }));
+        let beacon = self.ledger.pending_beacon().and_then(|(o, _)| self.beacon_valid.get(&o));
         let rest = self.mempool.iter().filter(fresh).filter(|t| !matches!(t, Tx::Beacon { .. }));
         let txs: Vec<Tx> = beacon.into_iter().chain(rest).take(self.params.max_txs_per_block).cloned().collect();
         self.proposed.insert(v);
@@ -1007,7 +1010,7 @@ impl Node {
     /// so it runs at most once per validator and orbit, only after the signature (so a forger
     /// can't spend a validator's try), and not at all once this node holds a valid output.
     fn check_beacon_post(&mut self, orbit: u64, output: &[u8; 16], poster: ValidatorId, sig: &[u8; 96]) -> Result<(), String> {
-        if self.beacon_known.contains(&orbit) {
+        if self.beacon_valid.contains_key(&orbit) {
             return Err("beacon output already known".into());
         }
         self.ledger.check_beacon_poster(orbit, output, poster, sig)?;
@@ -1016,9 +1019,10 @@ impl Node {
         }
         let done = self.ledger.known_orbit;
         self.beacon_tries.retain(|(o, _)| *o >= done);
-        self.beacon_known.retain(|o| *o >= done);
+        self.beacon_valid.retain(|o, _| *o >= done);
         self.ledger.check_beacon(orbit, output)?;
-        self.beacon_known.insert(orbit);
+        let sig = *sig;
+        self.beacon_valid.insert(orbit, Tx::Beacon { orbit, output: *output, poster, sig });
         Ok(())
     }
 

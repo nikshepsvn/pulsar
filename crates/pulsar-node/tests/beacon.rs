@@ -118,3 +118,26 @@ fn a_node_checks_each_validators_beacon_post_once_and_refuses_forgeries() {
     assert!(relayed(node.submit_tx(13, post(3, 3, output))));
     assert!(!relayed(node.submit_tx(14, post(1, 1, output))));
 }
+
+#[test]
+fn unsigned_junk_cannot_use_up_a_blocks_beacon_check() {
+    // A leader could put junk ahead of the real output to bury it; only a validly signed post
+    // uses the block's one VDF check, so the real output still lands.
+    let mut params = ChainParams::devnet();
+    params.vdf_steps = 1 << 10;
+    let g = devnet_genesis(params, 4, 0, |_| 10_000);
+    let mut l = Ledger::genesis(&g);
+    let b1 = l.beacon(1).unwrap();
+    let ov = g.params.orbit_views;
+    let block = |view: u64, txs: Vec<Tx>| {
+        let beacon_vrf = identity(1).key.sign(&beacon_vrf_message(1, view, &b1));
+        Block { header: Header { height: view, view, parent: [0; 32], parent_view: 0, proposer: 1, tx_root: [0; 32], time_ms: view, beacon_vrf }, txs }
+    };
+    l.apply_block(&block(ov, vec![]));
+    let (orbit, input) = l.pending_beacon().unwrap();
+    let output = pulsar_crypto::vdf::evaluate(&input, g.params.vdf_steps);
+    let junk = Tx::Beacon { orbit, output: [7; 16], poster: 2, sig: identity(3).key.sign(&beacon_post_message(orbit, &[7; 16])) };
+    let real = Tx::Beacon { orbit, output, poster: 2, sig: identity(2).key.sign(&beacon_post_message(orbit, &output)) };
+    l.apply_block(&block(ov + 1, vec![junk, real]));
+    assert!(l.pending_beacon().is_none_or(|(o, _)| o != orbit), "the real output landed behind the junk");
+}
