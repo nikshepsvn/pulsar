@@ -1,0 +1,20 @@
+{
+  "study": "Is the correction layers' extra cost the float-to-int flushes? Construction T at n = 4096, s = 288, flushing exactly (every 3 K-steps) vs every 64 (timing only), run back to back on a clean GPU",
+  "kind": "measured",
+  "runs": {
+    "exact": {
+      "best_gemm_ms": 56.985917,
+      "pure_kernel_ms": 58.432958,
+      "telescoped_kernel_ms": 72.611834,
+      "per_depth_vs_pure_kernel": 1.0894483569048787,
+      "product_mismatches_of_256": 0
+    },
+    "f64": {
+      "best_gemm_ms": 56.858958,
+      "pure_kernel_ms": 58.708667,
+      "telescoped_kernel_ms": 72.489417,
+      "per_depth_vs_pure_kernel": 1.082503978314498,
+      "product_mismatches_of_256": 0
+    }
+  }
+}

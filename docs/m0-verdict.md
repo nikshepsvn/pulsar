@@ -93,14 +93,19 @@ Reading:
   under the cost-model floor, because fixed costs such as noise application and the product
   write are shared by both miners.
 - **With bound inputs it should reach about 0, and doesn't yet.** Bound inputs come from routed
-  jobs or the beacon, so no miner knows its product. The remaining cost is engineering:
-  - the correction layers still cost about 1.4× a main chunk per multiply-add, because their
-    wider operands force a float-to-int flush every 3 steps (8 for a main chunk);
-  - the useful product has to be written.
+  jobs or the beacon, so no miner knows its product. At n = 4096 the remaining ~9% splits in
+  two:
+  - **About 4% is writing the useful product.** That cost is inherent to delivering output and
+    shrinks as 1/n.
+  - **About 5% is the correction loop running slower per multiply-add than a main chunk.**
+- **What doesn't explain the slower correction loop** (both measured on a clean GPU):
+  - Bandwidth: storing the operands as int16 instead of float32 didn't change it.
+  - The float-to-int flushes: flushing every 3 steps or every 64 gave the same time, 72.6 vs
+    72.5 ms (`docs/results/m0_telescoped_flush_diag.json`).
 
-  Storing the operands as int16 didn't help, so bandwidth isn't the limit. Splitting them into
-  int8 limbs would make correction layers identical to main chunks (`research/useful-gap.md`
-  §10).
+  So int8 limbs, proposed to avoid those flushes, aren't expected to help on this GPU. The cause
+  is still open. The next candidate is running the correction as extra chunks of the main loop
+  instead of a separate pass.
 - **Set-up is not fused yet:** 11 ms at n = 4096, 31 ms at 8192. Most of it is a CPU readback
   that hashes the two gathers.
 
