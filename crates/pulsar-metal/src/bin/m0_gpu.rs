@@ -33,6 +33,8 @@ fn main() -> Result<(), String> {
     let r = arg("--r", 256);
     let s = arg("--s", r + 1);
     let verify_samples = arg("--verify", 300);
+    // Also time Construction T (needs s a multiple of 32, e.g. --s 288 at r = 256).
+    let telescoped = arg("--telescoped", 0) != 0;
     let p = SliceParams { n, t: 64, r, s, noise: NoiseKind::PermPath };
     p.validate()?;
     let miner = GpuMiner::new()?;
@@ -62,16 +64,42 @@ fn main() -> Result<(), String> {
     let mut useful_mine_s = Vec::new();
     let mut noise_s = Vec::new();
     let mut gemm_s = Vec::new();
+    let mut pure_s = Vec::new();
+    let mut tele_s = Vec::new();
+    let mut skip_s = Vec::new();
+    let (mut tele_kernel_s, mut skip_kernel_s, mut tele_prep_s) = (Vec::new(), Vec::new(), Vec::new());
+    let mut tele_mismatches = 0usize;
     let (ap, bp) = job.noisy_inputs();
     let mut useful_mismatches = 0usize;
+    let slots = if telescoped { 6 } else { 4 };
     // Rotate the order every iteration so GPU heat doesn't always land on the same config.
     for it in 0..iters {
-        for slot in 0..4 {
-            match (slot + it) % 4 {
+        for slot in 0..slots {
+            match (slot + it) % slots {
                 0 => {
                     let run = miner.mine_job(&job, Output::TicketsOnly)?;
                     mine_s.push(run.mine_time.as_secs_f64());
                     noise_s.push(run.noise_time.as_secs_f64());
+                    pure_s.push((run.noise_time + run.mine_time).as_secs_f64());
+                }
+                4 => {
+                    let run = miner.mine_job(&job, Output::Telescoped)?;
+                    tele_s.push((run.noise_time + run.correction_prep_time + run.mine_time).as_secs_f64());
+                    tele_kernel_s.push(run.mine_time.as_secs_f64());
+                    tele_prep_s.push(run.correction_prep_time.as_secs_f64());
+                    if tele_s.len() == 1 {
+                        let ab = run.product.as_ref().unwrap();
+                        for k in 0..256usize {
+                            let (x, y) = ((k * 977) % n, (k * 613 + 11) % n);
+                            let want: i64 = (0..n).map(|q| job.a[x * n + q] as i64 * job.b[q * n + y] as i64).sum();
+                            tele_mismatches += (ab[x * n + y] as i64 != want) as usize;
+                        }
+                    }
+                }
+                5 => {
+                    let run = miner.mine_job(&job, Output::TelescopedSkipLast)?;
+                    skip_s.push((run.noise_time + run.correction_prep_time + run.mine_time).as_secs_f64());
+                    skip_kernel_s.push(run.mine_time.as_secs_f64());
                 }
                 1 => mine_c_s.push(miner.mine_job(&job, Output::NoisyProduct)?.mine_time.as_secs_f64()),
                 2 => {
@@ -90,7 +118,8 @@ fn main() -> Result<(), String> {
                         }
                     }
                 }
-                _ => gemm_s.push(miner.gemm_time(&ap, &bp, n)?.as_secs_f64()),
+                3 => gemm_s.push(miner.gemm_time(&ap, &bp, n)?.as_secs_f64()),
+                _ => unreachable!(),
             }
         }
     }
@@ -134,7 +163,42 @@ fn main() -> Result<(), String> {
         .collect();
     verify_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
+    // Construction T. Tickets now cover the whole depth D = n + 2s, so compare cost per unit
+    // of ticketed depth. With inputs bound to jobs or the beacon nobody knows its product, so
+    // the useful miner competes with pure mining per unit (ideal ratio 1). With self-chosen
+    // inputs a miner that knows its product skips the last layer (floor D / (D − s)).
+    let tele = telescoped.then(|| {
+        let depth = (n + 2 * s) as f64;
+        let ratios = |t: f64, k: f64, pu: f64, u: f64| {
+            json!({ "per_depth_vs_pure_mining": (t / depth) / (pu / n as f64),
+                    "vs_known_product_miner": t / k,
+                    "today_useful_vs_pure": u / pu })
+        };
+        let summary = ratios(med(&mut tele_s.clone()), med(&mut skip_s.clone()), med(&mut pure_s.clone()), useful);
+        let best = ratios(min(&tele_s), min(&skip_s), min(&pure_s), min(&useful_s));
+        // The mine kernel alone: what a build that fuses the correction set-up into the noise
+        // kernels would approach. Set-up is reported separately.
+        let kernel = ratios(med(&mut tele_kernel_s.clone()), med(&mut skip_kernel_s.clone()), mine, useful_mine);
+        json!({
+            "depth_total": depth,
+            "floor_vs_known_product_miner": depth / (depth - s as f64),
+            "pipeline_ms": med(&mut tele_s.clone()) * 1e3,
+            "skip_last_pipeline_ms": med(&mut skip_s.clone()) * 1e3,
+            "pure_pipeline_ms": med(&mut pure_s.clone()) * 1e3,
+            "ratios_median": summary,
+            "ratios_best_samples": best,
+            "ratios_kernel_only_median": kernel,
+            "kernel_ms": med(&mut tele_kernel_s.clone()) * 1e3,
+            "prep_ms": med(&mut tele_prep_s.clone()) * 1e3,
+            "product_mismatches_of_256": tele_mismatches,
+            "samples": { "telescoped_ms": tele_s.iter().map(|x| x * 1e3).collect::<Vec<_>>(),
+                         "skip_last_ms": skip_s.iter().map(|x| x * 1e3).collect::<Vec<_>>(),
+                         "pure_ms": pure_s.iter().map(|x| x * 1e3).collect::<Vec<_>>() },
+        })
+    });
+
     let report = json!({
+        "telescoped": tele,
         "device": miner.device_name(),
         "params": { "n": n, "t": 64, "r": r, "s": s, "noise": "PermPath" },
         "iters": iters,
