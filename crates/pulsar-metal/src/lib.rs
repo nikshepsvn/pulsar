@@ -5,7 +5,6 @@ use metal::{
 };
 use pulsar_core::ticket::MinerJob;
 use pulsar_core::SliceParams;
-use rayon::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
@@ -20,6 +19,13 @@ struct Dims {
     t: u32,
     r: u32,
     s: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Fuse {
+    k: u32,
+    flush: u32,
 }
 
 #[repr(C)]
@@ -40,7 +46,8 @@ pub struct GpuMiner {
     gemm: ComputePipelineState,
     gather_right: ComputePipelineState,
     gather_left: ComputePipelineState,
-    gemm_sub: ComputePipelineState,
+    widen_left: ComputePipelineState,
+    widen_right: ComputePipelineState,
 }
 
 /// Output of mining one job on the GPU.
@@ -50,11 +57,14 @@ pub struct GpuRun {
     /// A'·B' (or A·B after noise removal) as exact i32 when requested.
     pub product: Option<Vec<i32>>,
     pub noise_time: Duration,
+    /// Scoring every slice, and for the useful product also subtracting L·R in the same
+    /// kernel before the one write of C.
     pub mine_time: Duration,
-    /// Time to turn A'·B' back into A·B (zero unless noise removal ran).
-    pub removal_time: Duration,
-    /// Part of `removal_time` spent on the CPU laying out the dense factors as floats.
-    pub removal_cpu_time: Duration,
+    /// Building the correction factors L and R on the GPU (zero unless the useful product
+    /// was asked for).
+    pub correction_prep_time: Duration,
+    /// Part of `correction_prep_time` spent on the CPU (inverse index lists only).
+    pub correction_cpu_time: Duration,
 }
 
 /// What the miner should produce besides tickets.
@@ -108,7 +118,8 @@ impl GpuMiner {
             gemm: pipeline("gemm")?,
             gather_right: pipeline("gather_right")?,
             gather_left: pipeline("gather_left")?,
-            gemm_sub: pipeline("gemm_sub")?,
+            widen_left: pipeline("widen_left")?,
+            widen_right: pipeline("widen_right")?,
             queue: device.new_command_queue(),
             device,
         })
@@ -186,6 +197,19 @@ impl GpuMiner {
             }
         });
 
+        let (correction, correction_prep_time, correction_cpu_time) = if output == Output::UsefulProduct {
+            let (l, r, fuse, prep, cpu) = self.correction(job, &a, &bp)?;
+            (Some((l, r, fuse)), prep, cpu)
+        } else {
+            (None, Duration::ZERO, Duration::ZERO)
+        };
+        let unused = self.buffer(16);
+        let off = Fuse { k: 0, flush: 1 };
+        let (l_buf, r_buf, fuse) = match &correction {
+            Some((l, r, f)) => (l, r, *f),
+            None => (&unused, &unused, off),
+        };
+
         let mine_time = self.run(|enc| {
             enc.set_compute_pipeline_state(&self.mine);
             enc.set_buffer(0, Some(&ap), 0);
@@ -195,74 +219,75 @@ impl GpuMiner {
             enc.set_bytes(4, std::mem::size_of::<Dims>() as u64, &d as *const Dims as *const c_void);
             enc.set_bytes(5, 32, seed_words.as_ptr() as *const c_void);
             enc.set_bytes(6, 4, &write_c as *const u32 as *const c_void);
+            enc.set_buffer(7, Some(l_buf), 0);
+            enc.set_buffer(8, Some(r_buf), 0);
+            enc.set_bytes(9, std::mem::size_of::<Fuse>() as u64, &fuse as *const Fuse as *const c_void);
             let nb = (n / BLOCK) as u64;
             enc.dispatch_thread_groups(MTLSize::new(nb, nb, 1), MTLSize::new(THREADS, 1, 1));
         });
-
-        let (removal_time, removal_cpu_time) = if output == Output::UsefulProduct {
-            self.remove_noise(job, &a, &bp, &product)
-        } else {
-            (Duration::ZERO, Duration::ZERO)
-        };
 
         let score_words = unsafe { std::slice::from_raw_parts(scores.contents() as *const u32, slices * 2) };
         let scores_out = score_words.chunks_exact(2).map(|w| (w[0] as u64) | ((w[1] as u64) << 32)).collect();
         let product_out = want_product.then(|| unsafe {
             std::slice::from_raw_parts(product.contents() as *const i32, n * n).to_vec()
         });
-        Ok(GpuRun { scores: scores_out, product: product_out, noise_time, mine_time, removal_time, removal_cpu_time })
+        Ok(GpuRun { scores: scores_out, product: product_out, noise_time, mine_time, correction_prep_time, correction_cpu_time })
     }
 
-    /// product (A'·B') ← product − (A·F_L)·F_R − E_L·(E_R·B'), leaving A·B.
-    /// Includes the CPU time to lay the dense noise factors out as padded floats.
-    fn remove_noise(&self, job: &MinerJob, a: &Buffer, bp: &Buffer, product: &Buffer) -> (Duration, Duration) {
+    /// Build L = [A·F_L | E_L] (n × k) and R = [F_R ; E_R·B'] (k × n) on the GPU, so that
+    /// A·B = A'·B' − L·R, with k = 2s rounded up to 32. Also picks how many 32-wide K steps
+    /// the kernel may sum in float before moving to int32, from this job's actual bounds,
+    /// so the correction is exact for any input in range, not just typical ones.
+    #[allow(clippy::type_complexity)]
+    fn correction(&self, job: &MinerJob, a: &Buffer, bp: &Buffer) -> Result<(Buffer, Buffer, Fuse, Duration, Duration), String> {
         let p = &job.params;
         let (n, s) = (p.n, p.s);
-        let sp = round_up(s, 32);
+        let k = round_up(2 * s, 32);
         let t0 = Instant::now();
-        let el_f: Vec<f32> = (0..n)
-            .into_par_iter()
-            .flat_map_iter(|x| (0..sp).map(move |q| if q < s { job.noise.el[x * s + q] as f32 } else { 0.0 }))
-            .collect();
-        let fr_f: Vec<f32> = (0..sp)
-            .into_par_iter()
-            .flat_map_iter(|q| (0..n).map(move |y| if q < s { job.noise.fr_t[y * s + q] as f32 } else { 0.0 }))
-            .collect();
-        let (f_off, f_idx) = inverse_lists(&job.noise.f_plus, &job.noise.f_minus, sp);
-        let (e_off, e_idx) = inverse_lists(&job.noise.e_plus, &job.noise.e_minus, sp);
+        let (f_off, f_idx) = inverse_lists(&job.noise.f_plus, &job.noise.f_minus, s);
+        let (e_off, e_idx) = inverse_lists(&job.noise.e_plus, &job.noise.e_minus, s);
+        let widest = |off: &[u32]| off.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0) as u64;
+        // |A| ≤ 64 and |B'| ≤ 128 (i8), dense noise factors |·| ≤ 32.
+        let max_term = 32 * (64 * widest(&f_off)).max(128 * widest(&e_off));
+        let flush = ((1u64 << 24) / (max_term.max(1) * 32)) as u32;
+        if flush == 0 {
+            return Err(format!("correction terms up to {max_term} can't be summed exactly in float32"));
+        }
         let cpu_time = t0.elapsed();
         let (f_off_b, f_idx_b) = (self.buffer_from(&f_off), self.buffer_from(&f_idx));
         let (e_off_b, e_idx_b) = (self.buffer_from(&e_off), self.buffer_from(&e_idx));
-        let (el_b, fr_b) = (self.buffer_from(&el_f), self.buffer_from(&fr_f));
-        let a_fl = self.buffer(n * sp * 4);
-        let er_bp = self.buffer(sp * n * 4);
-        let rect = Rect { m: n as u32, k: sp as u32, n: n as u32, sp: sp as u32 };
+        let (el_b, frt_b) = (self.buffer_from(&job.noise.el), self.buffer_from(&job.noise.fr_t));
+        let l = self.buffer(n * k * 4);
+        let r = self.buffer(k * n * 4);
+        let rect = Rect { m: n as u32, k: s as u32, n: n as u32, sp: k as u32 };
         let rect_ptr = &rect as *const Rect as *const c_void;
         let rect_len = std::mem::size_of::<Rect>() as u64;
         self.run(|enc| {
             enc.set_compute_pipeline_state(&self.gather_right);
-            for (idx, buf) in [a, &f_off_b, &f_idx_b, &a_fl].into_iter().enumerate() {
+            for (idx, buf) in [a, &f_off_b, &f_idx_b, &l].into_iter().enumerate() {
                 enc.set_buffer(idx as u64, Some(buf), 0);
             }
             enc.set_bytes(4, rect_len, rect_ptr);
-            enc.dispatch_thread_groups(MTLSize::new(sp as u64 / 32, n as u64 / 8, 1), MTLSize::new(32, 8, 1));
+            enc.dispatch_thread_groups(MTLSize::new((s as u64).div_ceil(32), n as u64 / 8, 1), MTLSize::new(32, 8, 1));
             enc.set_compute_pipeline_state(&self.gather_left);
-            for (idx, buf) in [bp, &e_off_b, &e_idx_b, &er_bp].into_iter().enumerate() {
+            for (idx, buf) in [bp, &e_off_b, &e_idx_b].into_iter().enumerate() {
                 enc.set_buffer(idx as u64, Some(buf), 0);
             }
+            enc.set_buffer(3, Some(&r), (s * n * 4) as u64);
             enc.set_bytes(4, rect_len, rect_ptr);
-            enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, sp as u64 / 4, 1), MTLSize::new(64, 4, 1));
-            let nb = (n / BLOCK) as u64;
-            for (x, y) in [(&a_fl, &fr_b), (&el_b, &er_bp)] {
-                enc.set_compute_pipeline_state(&self.gemm_sub);
-                enc.set_buffer(0, Some(x), 0);
-                enc.set_buffer(1, Some(y), 0);
-                enc.set_buffer(2, Some(product), 0);
-                enc.set_bytes(3, rect_len, rect_ptr);
-                enc.dispatch_thread_groups(MTLSize::new(nb, nb, 1), MTLSize::new(THREADS, 1, 1));
-            }
+            enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (s as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
+            enc.set_compute_pipeline_state(&self.widen_left);
+            enc.set_buffer(0, Some(&el_b), 0);
+            enc.set_buffer(1, Some(&l), 0);
+            enc.set_bytes(2, rect_len, rect_ptr);
+            enc.dispatch_thread_groups(MTLSize::new(((k - s) as u64).div_ceil(32), n as u64 / 8, 1), MTLSize::new(32, 8, 1));
+            enc.set_compute_pipeline_state(&self.widen_right);
+            enc.set_buffer(0, Some(&frt_b), 0);
+            enc.set_buffer(1, Some(&r), 0);
+            enc.set_bytes(2, rect_len, rect_ptr);
+            enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (k as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
         });
-        (t0.elapsed(), cpu_time)
+        Ok((l, r, Fuse { k: k as u32, flush }, t0.elapsed(), cpu_time))
     }
 
     /// Plain float32 GEMM of two i8 matrices with the same tiling: the useful-work baseline.
@@ -308,6 +333,18 @@ mod tests {
             let want: i32 = (0..512).map(|k| ap[x * 512 + k] as i32 * bp[k * 512 + y] as i32).sum();
             assert_eq!(product[x * 512 + y], want, "product mismatch at ({x},{y})");
         }
+    }
+
+    #[test]
+    fn extreme_inputs_still_give_the_exact_useful_product() {
+        // Constant extremes push every correction term toward its bound, where float32
+        // sums would round without the int32 flushes.
+        let miner = GpuMiner::new().expect("metal device");
+        let p = SliceParams { n: 1024, t: 64, r: 256, s: 257, noise: NoiseKind::PermPath };
+        let (a, b) = (vec![-64i8; 1024 * 1024], vec![63i8; 1024 * 1024]);
+        let job = MinerJob::new(p, [7; 32], [8; 32], a, b);
+        let ab = miner.mine_job(&job, Output::UsefulProduct).unwrap().product.unwrap();
+        assert!(ab.iter().all(|v| *v == -64 * 63 * 1024), "every entry of A·B is −64·63·n");
     }
 
     #[test]

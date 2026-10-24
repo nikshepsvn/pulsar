@@ -113,8 +113,13 @@ static inline void load_tiles(device const char* Ap, device const char* Bp, thre
     }
 }
 
+// Noise correction fused into `mine`: L = [A.F_L | E_L] (n x k) and R = [F_R ; E_R.B']
+// (k x n), so A.B = A'.B' - L.R. `flush` is how many 32-wide K steps may accumulate in
+// float before moving to int32: chosen on the host so every partial stays within 2^24.
+struct Fuse { uint k; uint flush; };
+
 // One threadgroup = one 64x64 output block; it walks every chunk l, scoring each slice,
-// and (optionally) keeps exact int32 totals so the useful product comes out too.
+// and (optionally) keeps exact int32 totals so the noisy or the useful product comes out.
 kernel void mine(device const char* Ap [[buffer(0)]],
                  device const char* Bp [[buffer(1)]],
                  device uint2* scores [[buffer(2)]],
@@ -122,6 +127,9 @@ kernel void mine(device const char* Ap [[buffer(0)]],
                  constant Dims& d [[buffer(4)]],
                  constant uint* seedw [[buffer(5)]],
                  constant uint& write_c [[buffer(6)]],
+                 device const float* L [[buffer(7)]],
+                 device const float* R [[buffer(8)]],
+                 constant Fuse& fuse [[buffer(9)]],
                  uint2 tg [[threadgroup_position_in_grid]],
                  uint tid [[thread_index_in_threadgroup]],
                  uint sg [[simdgroup_index_in_threadgroup]],
@@ -184,6 +192,46 @@ kernel void mine(device const char* Ap [[buffer(0)]],
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 
+    // Useful product: subtract L.R for this block before the one write of C.
+    if (write_c != 0u && fuse.k != 0u) {
+        simdgroup_float8x8 acc[4][4];
+        UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++)
+            acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+        uint steps = 0;
+        for (uint k0 = 0; k0 < fuse.k; k0 += BK) {
+            for (uint e = tid; e < (BM * BK) / 4; e += THREADS) {
+                uint rr = e / (BK / 4), cc = (e % (BK / 4)) * 4;
+                *(threadgroup float4*)(As + rr * AS_STRIDE + cc) = *(device const float4*)(L + (bi * BM + rr) * fuse.k + k0 + cc);
+            }
+            for (uint e = tid; e < (BK * BN) / 4; e += THREADS) {
+                uint rr = e / (BN / 4), cc = (e % (BN / 4)) * 4;
+                *(threadgroup float4*)(Bs + rr * BS_STRIDE + cc) = *(device const float4*)(R + (k0 + rr) * d.n + bj * BN + cc);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            UNROLL for (uint kk = 0; kk < BK; kk += 8) {
+                simdgroup_float8x8 a[4], b[4];
+                UNROLL for (uint x = 0; x < 4; x++) simdgroup_load(a[x], As + (sr + x * 8) * AS_STRIDE + kk, AS_STRIDE);
+                UNROLL for (uint y = 0; y < 4; y++) simdgroup_load(b[y], Bs + kk * BS_STRIDE + sc + y * 8, BS_STRIDE);
+                UNROLL for (uint x = 0; x < 4; x++)
+                    UNROLL for (uint y = 0; y < 4; y++)
+                        simdgroup_multiply_accumulate(acc[x][y], a[x], b[y], acc[x][y]);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            steps++;
+            if (steps == fuse.flush || k0 + BK >= fuse.k) {
+                UNROLL for (uint x = 0; x < 4; x++) {
+                    UNROLL for (uint y = 0; y < 4; y++) {
+                        thread auto& e = acc[x][y].thread_elements();
+                        tot[x][y][0] -= int(e[0]);
+                        tot[x][y][1] -= int(e[1]);
+                        acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+                    }
+                }
+                steps = 0;
+            }
+        }
+    }
+
     if (write_c != 0u) {
         uint2 fc = frag_coord(lane);
         UNROLL for (uint x = 0; x < 4; x++) {
@@ -231,16 +279,16 @@ kernel void gemm(device const char* Ap [[buffer(0)]],
             simdgroup_store(acc[x][y], C + (bi * BM + sr + x * 8) * d.n + bj * BN + sc + y * 8, d.n);
 }
 
-// ---- Noise removal: AB = A'B' - (A F_L) F_R - E_L (E_R B') ----
-// The two sparse products are cheap scatter-adds (each column/row of the sparse factor has
-// one +1 and one -1); the two dense ones are n x s x n GEMMs, the s/n part of the overhead.
+// ---- Noise correction factors: A.B = A'.B' - L.R, L = [A.F_L | E_L], R = [F_R ; E_R.B'] ----
+// The sparse products are cheap gathers (each column/row of a sparse factor has one +1 and
+// one -1); the dense factors are widened to float. Built on the GPU, consumed by `mine`.
 
 struct Rect { uint m; uint k; uint n; uint sp; };
 
 // Inverse index lists (CSR): for noise row q, entries off[q]..off[q+1] hold c+1 (added)
 // or -(c+1) (subtracted). Gathering beats scattering: reads hit one cached row or column.
 
-// out (n x sp, float) = A (n x n, i8) . F_L, one thread per output entry (x, q).
+// L[x][q] for q < s: (A . F_L)[x][q]; d.sp is L's row stride, d.k is s.
 kernel void gather_right(device const char* A [[buffer(0)]],
                          device const uint* off [[buffer(1)]],
                          device const int* idx [[buffer(2)]],
@@ -248,7 +296,7 @@ kernel void gather_right(device const char* A [[buffer(0)]],
                          constant Rect& d [[buffer(4)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint q = gid.x, x = gid.y;
-    if (q >= d.sp || x >= d.m) return;
+    if (q >= d.k || x >= d.m) return;
     float acc = 0.0f;
     for (uint e = off[q]; e < off[q + 1]; e++) {
         int v = idx[e];
@@ -258,7 +306,7 @@ kernel void gather_right(device const char* A [[buffer(0)]],
     out[x * d.sp + q] = acc;
 }
 
-// out (sp x n, float) = E_R . B' (n x n, i8), one thread per output entry (q, y).
+// R[s + q][y] for q < s: (E_R . B')[q][y]; `out` is bound at row s of R.
 kernel void gather_left(device const char* Bp [[buffer(0)]],
                         device const uint* off [[buffer(1)]],
                         device const int* idx [[buffer(2)]],
@@ -266,7 +314,7 @@ kernel void gather_left(device const char* Bp [[buffer(0)]],
                         constant Rect& d [[buffer(4)]],
                         uint2 gid [[thread_position_in_grid]]) {
     uint y = gid.x, q = gid.y;
-    if (y >= d.n || q >= d.sp) return;
+    if (y >= d.n || q >= d.k) return;
     float acc = 0.0f;
     for (uint e = off[q]; e < off[q + 1]; e++) {
         int v = idx[e];
@@ -276,50 +324,23 @@ kernel void gather_left(device const char* Bp [[buffer(0)]],
     out[q * d.n + y] = acc;
 }
 
-// C (m x n, i32) -= X (m x k, f32) . Y (k x n, f32). k must be a multiple of 32.
-kernel void gemm_sub(device const float* X [[buffer(0)]],
-                     device const float* Y [[buffer(1)]],
-                     device int* C [[buffer(2)]],
-                     constant Rect& d [[buffer(3)]],
-                     uint2 tg [[threadgroup_position_in_grid]],
-                     uint tid [[thread_index_in_threadgroup]],
-                     uint sg [[simdgroup_index_in_threadgroup]],
-                     uint lane [[thread_index_in_simdgroup]]) {
-    threadgroup float As[BM * AS_STRIDE];
-    threadgroup float Bs[BK * BS_STRIDE];
-    uint bi = tg.y, bj = tg.x;
-    uint sr = (sg / 2) * 32, sc = (sg % 2) * 32;
-    simdgroup_float8x8 acc[4][4];
-    UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++)
-        acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-    for (uint k0 = 0; k0 < d.k; k0 += BK) {
-        for (uint e = tid; e < (BM * BK) / 4; e += THREADS) {
-            uint rr = e / (BK / 4), cc = (e % (BK / 4)) * 4;
-            *(threadgroup float4*)(As + rr * AS_STRIDE + cc) = *(device const float4*)(X + (bi * BM + rr) * d.k + k0 + cc);
-        }
-        for (uint e = tid; e < (BK * BN) / 4; e += THREADS) {
-            uint rr = e / (BN / 4), cc = (e % (BN / 4)) * 4;
-            *(threadgroup float4*)(Bs + rr * BS_STRIDE + cc) = *(device const float4*)(Y + (k0 + rr) * d.n + bj * BN + cc);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        UNROLL for (uint kk = 0; kk < BK; kk += 8) {
-            simdgroup_float8x8 a[4], b[4];
-            UNROLL for (uint x = 0; x < 4; x++) simdgroup_load(a[x], As + (sr + x * 8) * AS_STRIDE + kk, AS_STRIDE);
-            UNROLL for (uint y = 0; y < 4; y++) simdgroup_load(b[y], Bs + kk * BS_STRIDE + sc + y * 8, BS_STRIDE);
-            UNROLL for (uint x = 0; x < 4; x++)
-                UNROLL for (uint y = 0; y < 4; y++)
-                    simdgroup_multiply_accumulate(acc[x][y], a[x], b[y], acc[x][y]);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    uint2 fc = frag_coord(lane);
-    UNROLL for (uint x = 0; x < 4; x++) {
-        UNROLL for (uint y = 0; y < 4; y++) {
-            thread auto& e = acc[x][y].thread_elements();
-            uint row = bi * BM + sr + x * 8 + fc.x;
-            uint col = bj * BN + sc + y * 8 + fc.y;
-            C[row * d.n + col] -= int(e[0]);
-            C[row * d.n + col + 1] -= int(e[1]);
-        }
-    }
+// L[x][s + q] = E_L[x][q] for q < s, and zero padding up to the row stride d.sp.
+kernel void widen_left(device const char* EL [[buffer(0)]],
+                       device float* L [[buffer(1)]],
+                       constant Rect& d [[buffer(2)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    uint q = gid.x, x = gid.y;
+    if (x >= d.m || d.k + q >= d.sp) return;
+    L[x * d.sp + d.k + q] = q < d.k ? float(EL[x * d.k + q]) : 0.0f;
+}
+
+// R[q][y] = F_R[q][y] for q < s (F_R is stored transposed), and zero rows from 2s to d.sp.
+kernel void widen_right(device const char* FRT [[buffer(0)]],
+                        device float* R [[buffer(1)]],
+                        constant Rect& d [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    uint y = gid.x, q = gid.y;
+    if (y >= d.n || q >= d.sp) return;
+    if (q < d.k) R[q * d.n + y] = float(FRT[y * d.k + q]);
+    else if (q >= 2 * d.k) R[q * d.n + y] = 0.0f;
 }

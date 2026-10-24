@@ -10,4 +10,3 @@ pulsar-core = { path = "../pulsar-core" }
 metal = "0.33"
 serde.workspace = true
 serde_json.workspace = true
-rayon.workspace = true

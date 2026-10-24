@@ -57,8 +57,9 @@ fn main() -> Result<(), String> {
     let mut mine_s = Vec::new();
     let mut mine_c_s = Vec::new();
     let mut useful_s = Vec::new();
-    let mut removal_s = Vec::new();
-    let mut removal_cpu_s = Vec::new();
+    let mut prep_s = Vec::new();
+    let mut prep_cpu_s = Vec::new();
+    let mut useful_mine_s = Vec::new();
     let mut noise_s = Vec::new();
     let mut gemm_s = Vec::new();
     let (ap, bp) = job.noisy_inputs();
@@ -75,9 +76,10 @@ fn main() -> Result<(), String> {
                 1 => mine_c_s.push(miner.mine_job(&job, Output::NoisyProduct)?.mine_time.as_secs_f64()),
                 2 => {
                     let run_u = miner.mine_job(&job, Output::UsefulProduct)?;
-                    useful_s.push((run_u.noise_time + run_u.mine_time + run_u.removal_time).as_secs_f64());
-                    removal_s.push(run_u.removal_time.as_secs_f64());
-                    removal_cpu_s.push(run_u.removal_cpu_time.as_secs_f64());
+                    useful_s.push((run_u.noise_time + run_u.correction_prep_time + run_u.mine_time).as_secs_f64());
+                    prep_s.push(run_u.correction_prep_time.as_secs_f64());
+                    prep_cpu_s.push(run_u.correction_cpu_time.as_secs_f64());
+                    useful_mine_s.push(run_u.mine_time.as_secs_f64());
                     if it == 0 {
                         // Spot-check the recovered A·B against an exact CPU dot product.
                         let ab = run_u.product.as_ref().unwrap();
@@ -97,7 +99,7 @@ fn main() -> Result<(), String> {
         v[v.len() / 2]
     };
     let (mine, mine_c, noise, gemm) = (med(&mut mine_s), med(&mut mine_c_s), med(&mut noise_s), med(&mut gemm_s));
-    let (useful, removal, removal_cpu) = (med(&mut useful_s), med(&mut removal_s), med(&mut removal_cpu_s));
+    let (useful, corr_prep, corr_cpu, useful_mine) = (med(&mut useful_s), med(&mut prep_s), med(&mut prep_cpu_s), med(&mut useful_mine_s));
     let macs = (n as f64).powi(3);
     let slices = p.slices_per_gemm() as f64;
 
@@ -134,9 +136,11 @@ fn main() -> Result<(), String> {
         "slices_per_s": slices / mine,
         "overhead_mine_vs_gemm": mine_c / gemm - 1.0,
         "overhead_incl_noise_vs_gemm": (mine_c + noise) / gemm - 1.0,
-        "noise_removal_ms": removal * 1e3,
-        "noise_removal_cpu_layout_ms": removal_cpu * 1e3,
-        "noise_removal_theoretical_macs_fraction": 2.0 * ((s + 31) / 32 * 32) as f64 / n as f64,
+        "correction": "fused: L.R subtracted inside the mine kernel; L, R built on the GPU",
+        "correction_prep_ms": corr_prep * 1e3,
+        "correction_prep_cpu_ms": corr_cpu * 1e3,
+        "useful_mine_ms": useful_mine * 1e3,
+        "correction_theoretical_macs_fraction": ((2 * s + 31) / 32 * 32) as f64 / n as f64,
         "useful_pipeline_ms": useful * 1e3,
         "overhead_useful_vs_gemm": useful / gemm - 1.0,
         "useful_product_mismatches_of_256": useful_mismatches,
