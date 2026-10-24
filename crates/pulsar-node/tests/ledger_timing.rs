@@ -252,7 +252,35 @@ fn a_declaration_takes_effect_two_checkpoints_after_inclusion() {
         }
     }
     assert_eq!(l.validators[3].serves, vec![1]);
-    assert!(l.validators[3].pending_serves.is_none());
+    assert!(l.validators[3].pending_serves.is_empty());
+}
+
+#[test]
+fn a_later_declaration_cannot_cancel_a_pending_one() {
+    // The leader before the beat where a declaration takes effect knows that beat's
+    // randomness; replacing the pending declaration then would choose, at the last moment,
+    // whether it applies.
+    let g = two_models();
+    let mut l = Ledger::genesis(&g);
+    apply(&g, &mut l, 1, vec![declare(3, 1, vec![1])]);
+    let effective = l.next_beat + 1;
+    let mut view = 1;
+    // The last view before the beat that applies the first declaration.
+    while g.params.checkpoint_of(view + 2) < effective {
+        view += 1;
+        apply(&g, &mut l, view, vec![]);
+    }
+    view += 1;
+    apply(&g, &mut l, view, vec![declare(3, 2, vec![0])]);
+    assert_eq!(l.next_beat, effective, "the beat hasn't run yet");
+    view += 1;
+    apply(&g, &mut l, view, vec![]);
+    assert_eq!(l.validators[3].serves, vec![1], "the first declaration still takes effect");
+    while !l.validators[3].pending_serves.is_empty() && view < 200 {
+        view += 1;
+        apply(&g, &mut l, view, vec![]);
+    }
+    assert_eq!(l.validators[3].serves, vec![0], "then the second");
 }
 
 #[test]

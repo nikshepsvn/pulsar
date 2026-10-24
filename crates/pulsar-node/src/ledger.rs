@@ -72,8 +72,8 @@ pub struct ValidatorState {
     pub serves: Vec<u32>,
     pub serve_seq: u64,
     pub routing_bench_until: u64,
-    /// A declaration waiting to take effect: (checkpoint, models).
-    pub pending_serves: Option<(u64, Vec<u32>)>,
+    /// Declarations waiting to take effect, in order: (checkpoint, models).
+    pub pending_serves: Vec<(u64, Vec<u32>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -262,7 +262,7 @@ impl Ledger {
                 serves: (0..g.models.len() as u32).collect(),
                 serve_seq: 0,
                 routing_bench_until: 0,
-                pending_serves: None,
+                pending_serves: Vec::new(),
             })
             .collect();
         let accounts = g.accounts.iter().map(|a| AccountState { pk: a.pk, balance: a.balance, nonce: 0 }).collect();
@@ -479,8 +479,9 @@ impl Ledger {
         let (chain, count, need) = (self.vrf_chain, self.vrf_count, self.min_route_vrfs());
         let deadline = count + self.params.job_timeout_blocks;
         for v in self.validators.iter_mut() {
-            if v.pending_serves.as_ref().is_some_and(|(at, _)| *at <= c) {
-                v.serves = v.pending_serves.take().unwrap().1;
+            let due = v.pending_serves.iter().take_while(|(at, _)| *at <= c).count();
+            if let Some((_, serves)) = v.pending_serves.drain(..due).last() {
+                v.serves = serves;
             }
         }
         // Capability-aware: a job goes only to a committee member that declared its model and
@@ -528,7 +529,9 @@ impl Ledger {
     /// A validator declares the whitelisted models it serves, replacing its previous list two
     /// checkpoints after inclusion. Taking effect at once would let the leader of the last
     /// block before a routing beat, who can compute that beat's randomness, add or drop
-    /// models in the same block to steer which jobs it gets.
+    /// models in the same block to steer which jobs it gets. Declarations queue rather than
+    /// replace each other, so a later one can't cancel or postpone one already pending either:
+    /// eligibility at beat c is fixed by declarations included before checkpoint c − 1.
     fn serve_models(&mut self, validator: ValidatorId, seq: u64, models: &[u32], sig: &[u8; 96], checkpoint: u64) -> Result<Vec<LedgerEvent>, String> {
         let n_models = self.models.len() as u32;
         let val = self.validators.get(validator as usize).ok_or("unknown validator")?;
@@ -545,7 +548,12 @@ impl Ledger {
         serves.sort_unstable();
         serves.dedup();
         let v = &mut self.validators[validator as usize];
-        v.pending_serves = Some((checkpoint + 2, serves));
+        let at = checkpoint + 2;
+        // Two declarations of one checkpoint take effect at the same beat: keep the later.
+        if v.pending_serves.last().is_some_and(|(last, _)| *last == at) {
+            v.pending_serves.pop();
+        }
+        v.pending_serves.push((at, serves));
         v.serve_seq = seq;
         Ok(vec![])
     }
