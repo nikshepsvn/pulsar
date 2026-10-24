@@ -1,0 +1,163 @@
+{
+  "what": "Two interleaved GPU A/Bs on the M3 at n = 4096, s = 288, Construction T mode, 8 iterations per run, 60 s apart; every run's GEMM was clean (56.0-56.5 ms).",
+  "registers": {
+    "question": "Does the per-layer int32 accumulator (32 extra live registers per thread) slow the correction loop?",
+    "base": "commit 671eb26",
+    "variant": "timing-only: partials go straight into the totals and the layer fold reads them, so folds are wrong but the instruction count is the same (ab_correction_registers_variant.patch)",
+    "rows": [
+      {
+        "round": 1,
+        "side": "base",
+        "gemm_best_ms": 56.049416,
+        "mine_best_ms": 57.844874999999995,
+        "mine_with_product_best_ms": 60.296834000000004,
+        "useful_pipeline_best_ms": 75.858334,
+        "telescoped_kernel_ms": 72.04425,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.09036986888408,
+        "telescoped_per_depth_vs_pure_best": 1.1068442023424134,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 1,
+        "side": "diag",
+        "gemm_best_ms": 56.194666999999995,
+        "mine_best_ms": 57.874833,
+        "mine_with_product_best_ms": 60.363042,
+        "useful_pipeline_best_ms": 74.754334,
+        "telescoped_kernel_ms": 70.68508399999999,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0691878449620342,
+        "telescoped_per_depth_vs_pure_best": 1.0872257098141787,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 2,
+        "side": "base",
+        "gemm_best_ms": 56.385625000000005,
+        "mine_best_ms": 57.986291,
+        "mine_with_product_best_ms": 60.253042,
+        "useful_pipeline_best_ms": 75.98975,
+        "telescoped_kernel_ms": 72.280209,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0900325247933937,
+        "telescoped_per_depth_vs_pure_best": 1.0986288457849085,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 2,
+        "side": "diag",
+        "gemm_best_ms": 56.5285,
+        "mine_best_ms": 58.293208,
+        "mine_with_product_best_ms": 60.785625,
+        "useful_pipeline_best_ms": 75.255083,
+        "telescoped_kernel_ms": 71.140833,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.062402162785938,
+        "telescoped_per_depth_vs_pure_best": 1.0840947813265067,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 3,
+        "side": "base",
+        "gemm_best_ms": 56.481542000000005,
+        "mine_best_ms": 58.100125000000006,
+        "mine_with_product_best_ms": 60.55825,
+        "useful_pipeline_best_ms": 77.317834,
+        "telescoped_kernel_ms": 72.7655,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0900446904321233,
+        "telescoped_per_depth_vs_pure_best": 1.106138436454951,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 3,
+        "side": "diag",
+        "gemm_best_ms": 56.371916,
+        "mine_best_ms": 57.927458,
+        "mine_with_product_best_ms": 60.427125,
+        "useful_pipeline_best_ms": 74.88787500000001,
+        "telescoped_kernel_ms": 70.624958,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.068094868269083,
+        "telescoped_per_depth_vs_pure_best": 1.0871976092381859,
+        "product_mismatches_of_256": 0
+      }
+    ],
+    "reading": "Without the extra registers the correction costs 6.2-6.9% per ticketed depth over pure mining instead of 9.0%: register pressure explains about 2.3 of the 9 points."
+  },
+  "staged_write": {
+    "question": "Is writing the useful product slow because each lane stores scattered 8-byte pairs?",
+    "base": "commit 671eb26",
+    "variant": "the block is staged in tile memory and written with coalesced 16-byte stores",
+    "rows": [
+      {
+        "round": 1,
+        "side": "base",
+        "gemm_best_ms": 56.226042,
+        "mine_best_ms": 57.975208,
+        "mine_with_product_best_ms": 60.543958,
+        "useful_pipeline_best_ms": 76.787833,
+        "telescoped_kernel_ms": 72.60858400000001,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0932334074898704,
+        "telescoped_per_depth_vs_pure_best": 1.108635891872338,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 1,
+        "side": "staged",
+        "gemm_best_ms": 56.030958,
+        "mine_best_ms": 57.727291,
+        "mine_with_product_best_ms": 60.192457999999995,
+        "useful_pipeline_best_ms": 75.12854200000001,
+        "telescoped_kernel_ms": 71.262375,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0809919044863003,
+        "telescoped_per_depth_vs_pure_best": 1.1007435929816458,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 2,
+        "side": "base",
+        "gemm_best_ms": 56.054334,
+        "mine_best_ms": 57.903584,
+        "mine_with_product_best_ms": 60.120125,
+        "useful_pipeline_best_ms": 75.89304299999999,
+        "telescoped_kernel_ms": 71.808083,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0853325532993243,
+        "telescoped_per_depth_vs_pure_best": 1.0993181649104882,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 2,
+        "side": "staged",
+        "gemm_best_ms": 56.014083,
+        "mine_best_ms": 57.733,
+        "mine_with_product_best_ms": 60.187334,
+        "useful_pipeline_best_ms": 74.679917,
+        "telescoped_kernel_ms": 71.228875,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0808242597196165,
+        "telescoped_per_depth_vs_pure_best": 1.0990682012721162,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 3,
+        "side": "base",
+        "gemm_best_ms": 56.048415999999996,
+        "mine_best_ms": 57.8465,
+        "mine_with_product_best_ms": 60.307292,
+        "useful_pipeline_best_ms": 75.783291,
+        "telescoped_kernel_ms": 71.85670800000001,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0878350593004211,
+        "telescoped_per_depth_vs_pure_best": 1.1062309045716203,
+        "product_mismatches_of_256": 0
+      },
+      {
+        "round": 3,
+        "side": "staged",
+        "gemm_best_ms": 56.084125,
+        "mine_best_ms": 57.765375,
+        "mine_with_product_best_ms": 60.2335,
+        "useful_pipeline_best_ms": 75.084583,
+        "telescoped_kernel_ms": 71.284125,
+        "telescoped_per_depth_vs_pure_kernel_median": 1.0804634363460903,
+        "telescoped_per_depth_vs_pure_best": 1.0987279075043548,
+        "product_mismatches_of_256": 0
+      }
+    ],
+    "reading": "The product's extra cost (mine with product minus mine) was unchanged, 2.2-2.6 ms on both sides, so the write pattern is not its cause. The staged write still made the useful pipeline about 1% faster and T's per-depth overhead 8.1% instead of 8.5-9.3%, in all three rounds."
+  }
+}

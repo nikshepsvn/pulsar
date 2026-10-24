@@ -1,0 +1,42 @@
+diff --git a/crates/pulsar-metal/shaders/slice.metal b/crates/pulsar-metal/shaders/slice.metal
+index fdcf56d..49c177d 100644
+--- a/crates/pulsar-metal/shaders/slice.metal
++++ b/crates/pulsar-metal/shaders/slice.metal
+@@ -204,8 +204,6 @@ kernel void mine(device const char* Ap [[buffer(0)]],
+         simdgroup_float8x8 acc[4][4];
+         UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++)
+             acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+-        int lay[4][4][2];
+-        UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++) { lay[x][y][0] = 0; lay[x][y][1] = 0; }
+         uint steps = 0;
+         for (uint k0 = 0; k0 < fuse.k; k0 += BK) {
+             for (uint e = tid; e < (BM * BK) / 4; e += THREADS) {
+@@ -232,8 +230,8 @@ kernel void mine(device const char* Ap [[buffer(0)]],
+                 UNROLL for (uint x = 0; x < 4; x++) {
+                     UNROLL for (uint y = 0; y < 4; y++) {
+                         thread auto& e = acc[x][y].thread_elements();
+-                        lay[x][y][0] += int(e[0]);
+-                        lay[x][y][1] += int(e[1]);
++                        tot[x][y][0] -= int(e[0]);
++                        tot[x][y][1] -= int(e[1]);
+                         acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+                     }
+                 }
+@@ -245,7 +243,7 @@ kernel void mine(device const char* Ap [[buffer(0)]],
+                 UNROLL for (uint x = 0; x < 4; x++) {
+                     UNROLL for (uint y = 0; y < 4; y++) {
+                         UNROLL for (uint q = 0; q < 2; q++) {
+-                            uint v = uint(-lay[x][y][q]);
++                            uint v = uint(tot[x][y][q]);
+                             fa += fmix32(v ^ FOLD_KEY_A);
+                             fb += fmix32(v ^ FOLD_KEY_B);
+                         }
+@@ -272,7 +270,7 @@ kernel void mine(device const char* Ap [[buffer(0)]],
+             if (layer_end || (fuse.layer == 0u && k0 + BK >= fuse.k)) {
+                 UNROLL for (uint x = 0; x < 4; x++)
+                     UNROLL for (uint y = 0; y < 4; y++)
+-                        UNROLL for (uint q = 0; q < 2; q++) { tot[x][y][q] -= lay[x][y][q]; lay[x][y][q] = 0; }
++                        UNROLL for (uint q = 0; q < 2; q++) { tot[x][y][q] += 0; }
+             }
+         }
+     }

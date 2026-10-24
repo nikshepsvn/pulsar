@@ -98,17 +98,26 @@ Reading:
 - **With bound inputs it should reach about 0, and doesn't yet.** Bound inputs come from routed
   jobs or the beacon, so no miner knows its product. At n = 4096 the remaining ~8.5% splits
   in two:
-  - **About 4% is writing the useful product.** That cost is inherent to delivering output and
-    shrinks as 1/n.
+  - **About 4% is keeping and writing the useful product.** It shrinks as 1/n. Writing the
+    block with coalesced 16-byte stores instead of scattered pairs left it unchanged (2.2-2.6 ms
+    either way), so it is not the store pattern; we suspect the 32 exact totals each thread then
+    keeps in registers (inference).
   - **About 4.5% is the correction loop running slower per multiply-add than a main chunk.**
 - **What doesn't explain the slower correction loop** (both measured on a clean GPU):
   - Bandwidth: storing the operands as int16 instead of float32 didn't change it.
   - The float-to-int flushes: flushing every 3 steps or every 64 gave the same time, 72.6 vs
     72.5 ms (`docs/results/m0_telescoped_flush_diag.json`).
-
-  So int8 limbs, proposed to avoid those flushes, aren't expected to help on this GPU. The cause
-  is still open. The next candidate is running the correction as extra chunks of the main loop
-  instead of a separate pass.
+- **What explains about half of it: register pressure.** Each thread holds an extra 32-entry
+  int32 array for the layer's exact sum. In an interleaved A/B on a clean GPU, a timing-only
+  variant without it (same arithmetic, deliberately wrong folds) cut the per-depth overhead from
+  9.0% to 6.2-6.9% in all three rounds (`docs/results/ab_correction_registers.json`).
+  - A correct fix needs those sums kept somewhere else. Threadgroup memory would exceed the
+    32 KB limit or cut occupancy, and device memory costs about what it saves.
+  - Int8 limbs would remove the array: each layer's sum would then fit exactly in float32, at
+    twice the correction depth. Not built.
+- **Staged product write:** a later change writes the block through tile memory with coalesced
+  stores. In the same A/B setup it made the useful pipeline about 1% faster and T's per-depth
+  overhead 8.1% instead of 8.5-9.3%. It is not in the tables above, which are from `671eb26`.
 - **Set-up:** 2.3 ms at n = 4096 and 7.2 ms at 8192, down from 11 and 31 ms. With Π drawn from
   the seed, the correction no longer reads the gathers back to hash them mid-pass, and runs as
   one command buffer.
