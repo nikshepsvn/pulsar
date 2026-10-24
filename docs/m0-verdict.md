@@ -24,34 +24,85 @@ noise layout **PermPath**, fold = two-lane sum of `fmix32(entry ⊕ key)`, ticke
 
 | Target | Measured | Status |
 |---|---|---|
-| Verify a ticket in about 1 ms | p50 **200 µs**, p99 535 µs (n = 4096, 300 tickets, one core); p50 225 µs, p99 233 µs (n = 8192); standalone benchmark p50 226 µs (Phase 2) | met |
-| About 32 KB per ticket | **33,550 B** (n = 4096), 33,678 B (n = 8192), 33,806 B (n = 16384) | met (Merkle paths grow with log n) |
+| Verify a ticket in about 1 ms | p50 **224 µs**, p99 256 µs (n = 4096, 300 tickets, one core, quiet machine, `m0_gpu_n4096.json`); about twice that under heavy load, for old and new code alike (Phase 2) | met |
+| About 32 KB per ticket | **33,558 B** (n = 4096), 33,686 B (n = 8192), 33,814 B (n = 16384), with the 8-byte claimed fold | met (Merkle paths grow with log n) |
 | GPU agrees with CPU | 0 score mismatches of 64 sampled tickets per run; full equality on every slice at n = 512 (unit test); exact `A·B` (0 mismatches of 256 entries per run) | met |
 
 At n = 16384 the verify run came right after ~1 minute of full GPU load and showed p50 577 µs,
 p99 2.0 ms. We attribute this to CPU throttling on the fanless machine and re-measure
 verification standalone in the Phase 2 benchmarks.
 
-## GPU mining on the M3 (rotated order, medians)
+## GPU mining on the M3 (rotated order, ratios of minimum times)
 
-| n | plain GEMM (baseline) | tickets only | tickets + noisy product | useful A·B end to end | slices/s |
-|---|---|---|---|---|---|
-| 4096 | 58.5 ms, 1.17 TMAC/s | +7.0% | +12.9% | +37.3% | 1.08 M |
-| 8192 | 512.0 ms, 1.07 TMAC/s | +8.4% | +10.8% | +19.4% | 0.96 M |
-| 16384 | 4142 ms, 1.06 TMAC/s | +8.8% | +10.2% | +12.4% | 0.93 M |
+Configurations are interleaved and rotated. Each overhead is the ratio of minimum times, the run
+least disturbed by other work sharing the GPU. Medians drift when the GEMM baseline and the
+mining runs see different heat.
 
-n = 4096 and 8192 are from the final reproduction run (commit `976425d`); n = 16384 is from the
-M0 run and is not rerun by `scripts/reproduce.sh`. Earlier runs gave 58.9 ms / +6.5% and
-464.6 ms / +8.5%. One reproduction attempt measured 1,435 ms at n = 8192 while another process
-was using the GPU; we discarded it and reran (468.6 ms, +5.1%) before the final run.
+| n | plain GEMM (baseline) | tickets only | tickets + noisy product | useful A·B end to end | slices/s | source |
+|---|---|---|---|---|---|---|
+| 4096 (s = 257) | 56.8 ms, 1.21 TMAC/s | +6.9% | +11.9% | +32.6% | 1.10 M | `m0_gpu_n4096.json`, reproduction on `c3818ea` |
+| 8192 (s = 288) | 471.2 ms, 1.17 TMAC/s | +5.3% | +8.2% | +21.7% | 1.08 M | `m0_telescoped_n8192.json`, Construction T run |
 
+- **n = 16384 has no clean run with the current kernel.** The reproduction's n = 8192 and 16384
+  runs (`m0_gpu_n8192.json`, `m0_gpu_n16384.json`) were taken while other work shared the GPU:
+  best GEMM 558 ms and 8,578 ms against a clean 450–470 ms and about 4,100 ms. They are kept
+  as raw output and not used.
+  - A later attempt was gated on a clean GEMM. It was rejected ten times because the GPU was at
+    98% utilization from other applications.
+  - The earlier two-pass kernel measured +12.4% useful at n = 16384 (`0ecde08`).
 - **Baseline:** our own float32 GEMM kernel, same tiling, about two-thirds of the M3's FP32
   peak.
-- **Fold and hash overhead:** 5–9% across runs and sizes, roughly constant, as expected since it
+- **Fold and hash overhead:** 5–7% across runs and sizes, roughly constant, as expected since it
   scales with 1/r.
-- **Noise removal:** turning A'·B' back into A·B costs about 2s/n of the multiply. It drops
-  from 14 ms of 59 ms at n = 4096 to 204 ms of 4.1 s at n = 16384.
+- **Noise correction:** fused into the mining kernel, it costs about 2s/n of the multiply plus
+  set-up. An interleaved quiet-GPU A/B against the earlier two-pass removal
+  (`docs/results/ab_fused_correction.json`) found only a small gain at n = 4096: useful overhead
+  36.9% → 34.5%. An earlier A/B under GPU contention suggested much more; that was contention.
 - **Per-attempt time:** about 1 µs per slice, which makes mining a near-memoryless lottery.
+- **Ticket format:** tickets now carry their claimed fold (33,558 B at n = 4096). Verification
+  checks the claim's hash first and then requires the product to fold to it exactly. Before
+  that, a miner could submit unworked candidates and let validators find its winners
+  (`research/hardness.md` §5.0, fixed in `40c94ef`).
+
+## Construction T: the correction becomes mined work (measured)
+
+A pure miner skips the noise correction, which made useful mining cost about a quarter more per
+ticket. `research/useful-gap.md` proves a floor: while miners choose their own inputs and the
+useful product is a sum of ticketed layers, a miner that knows its product (A = 0) can always
+skip one layer. Construction T reaches that floor. It appends the correction to the multiply as
+two more ticketed layers:
+
+  Ã = [A′ | −X₁ | −E_L],  B̃ = [B′ ; F_R ; W₂],  X₁ = A·F_L + E_L·Π,  W₂ = E_R·B′ − Π·F_R,
+
+so Ã·B̃ = A·B exactly. Π is drawn after the miner commits to A·F_L and E_R·B′.
+
+- **Reference and kernel:** `pulsar_core::telescoped` defines the layers. The Metal miner's
+  `Telescoped` mode matches it bit for bit: the second seed, every correction score, and an exact
+  A·B, including extreme inputs.
+- **Measured** on this M3 with s = 288, interleaved and rotated, with a clean GPU (GEMM 57.0 ms at
+  n = 4096, 471 ms at 8192). From `docs/results/m0_telescoped_n{4096,8192}.json`:
+
+| n | Today: useful vs pure per ticket | T: useful vs a miner that knows its product | Proven floor | T with bound inputs: per ticketed depth vs pure, kernel only |
+|---|---|---|---|---|
+| 4096 | +26.4% | **+6.1%** | +6.6% | +9.3% |
+| 8192 | +13.8% | **+4.2%** | +3.4% | +6.6% |
+
+Reading:
+
+- **With self-chosen inputs, T is at the floor.** The measured gap at n = 4096 even falls just
+  under the cost-model floor, because fixed costs such as noise application and the product
+  write are shared by both miners.
+- **With bound inputs it should reach about 0, and doesn't yet.** Bound inputs come from routed
+  jobs or the beacon, so no miner knows its product. The remaining cost is engineering:
+  - the correction layers still cost about 1.4× a main chunk per multiply-add, because their
+    wider operands force a float-to-int flush every 3 steps (8 for a main chunk);
+  - the useful product has to be written.
+
+  Storing the operands as int16 didn't help, so bandwidth isn't the limit. Splitting them into
+  int8 limbs would make correction layers identical to main chunks (`research/useful-gap.md`
+  §10).
+- **Set-up is not fused yet:** 11 ms at n = 4096, 31 ms at 8192. Most of it is a CPU readback
+  that hashes the two gathers.
 
 ## Attacks
 
@@ -99,10 +150,15 @@ test Pearl's code and make no claim about it.
 - **The fold is research-grade.** `fmix32` is a mixing function, not a vetted cryptographic
   primitive. The security argument only needs it to have no algebraic shortcut over the
   integers, which we haven't proven.
-- **Pure miners are cheaper than useful miners.** A miner that keeps no useful output skips noise
-  removal: +12% to +37% on this GPU, depending on n. This is the "usefulness gap" again, in
-  numbers. Pulsar's design rule (consensus weight counts work, rewards may favor useful work)
-  exists because of it.
+- **Pure miners are still a little cheaper than useful miners.**
+  - With the correction unticketed, a miner that keeps no useful output skips it: +21.7% to
+    +32.6% on this GPU.
+  - Construction T (above) brings that to the proven floor (6.1% at n = 4096) while miners choose
+    their inputs.
+  - Binding inputs to jobs should remove the rest, but correction layers still cost about 1.4×
+    per multiply-add, and T isn't wired into the chain yet.
+  - Pulsar's design rule therefore stands: consensus weight counts work, and rewards may favor
+    useful work.
 - **One machine, one GPU family.** NVIDIA int8 tensor cores would change absolute rates and maybe
   the fold-to-MAC cost ratio.
 

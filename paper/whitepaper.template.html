@@ -84,15 +84,18 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <ul>
 <li><b>Slice tickets:</b> per-chunk lottery tickets checkable without a SNARK.</li>
 <li><b>A dark jury:</b> a secret, gravity-weighted, single-use jury whose double votes unmask the voter through a rate-limiting-nullifier construction on Pedersen-committed lines.</li>
-<li><b>Routed demand:</b> paid jobs assigned by a beacon, which bounds the profit of self-dealing.</li>
-<li><b>Starlight:</b> a light client that follows committee handoffs and samples historical work.</li>
+<li><b>Routed demand:</b> paid jobs assigned within seconds by randomness from blocks that follow them, which bounds the profit of self-dealing.</li>
+<li><b>Starlight:</b> a light client that follows constant-size committee handoffs and samples historical work.</li>
+<li><b>A mined correction:</b> a proof that layered PoUW schemes cannot make useful mining as cheap as pure mining while miners choose their inputs, and a construction (T) that reaches that floor by making the noise correction itself ticketed work.</li>
 </ul>
 <p>We implement the design end to end in Rust and Metal and evaluate it on an Apple M3.</p>
 <ul>
 <li><b>Tickets:</b> a ticket verifies in {{bench.verify_design_p50}} µs (p50) from {{bench.verify_design_bytes}} bytes <span class="lab m">measured</span>.</li>
 <li><b>Mining overhead:</b> mining adds {{m0.overhead_min}}–{{m0.overhead_max}}% to a plain GEMM <span class="lab m">measured</span>.</li>
 <li><b>Finality:</b> a seven-process devnet with emulated inter-region latency finalizes at {{dev7.fin_p50}} ms p50 <span class="lab m">measured</span>.</li>
+<li><b>Light client:</b> a handoff is {{handoff.full_bytes}} bytes when the whole committee signs, at every committee size we tested up to {{handoff.max_committee}}, or {{handoff.full_mb}} MB a year at hourly orbits <span class="lab m">measured</span>.</li>
 <li><b>Safety:</b> no attack below one third of gravity broke consensus safety in our simulations, and equivocators were always slashed <span class="lab s">simulated</span>.</li>
+<li><b>Usefulness gap:</b> at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>, the gap per ticket between useful and pure mining falls from {{tele.today4096}}% to {{tele.gap4096}}% with T, against a proven floor of {{tele.floor4096}}% <span class="lab m">measured</span>.</li>
 </ul>
 <p>Our hardness attacks broke four naive variants of the puzzle and led to the final layout, against which the cheapest attack we found costs {{m0.cheapest_final}}× the honest work <span class="lab m">measured</span>. The security of the whole design still rests on an unproven hardness assumption for slice tickets <span class="lab c">conjecture</span>.</p>
 </section>
@@ -123,8 +126,8 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <li><b>Slice tickets</b> (§4): a per-chunk variant of cuPOW whose 33.5 KB tickets verify on one laptop CPU core in {{bench.verify_design_p50}} µs (median) with no proof system <span class="lab m">measured</span>. We ran systematic hardness attacks that broke four naive variants and fixed the layout <span class="lab m">measured</span>.</li>
 <li><b>Gravity</b> (§5): voting power that is earned by work, cannot be transferred, and vests linearly. We derive the cheapest rental attack against it <span class="lab d">derived</span>.</li>
 <li><b>Dark jury</b> (§7): a secret, gravity-weighted, single-use jury. One vote reveals one point on a committed line, and two votes reveal the voter's identity secret, so anonymous votes are accountable <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
-<li><b>Routed demand</b> (§8): paid jobs are routed by a beacon that is fixed after posting. The expected profit of self-dealing is negative whenever the useful-work bonus satisfies a simple bound <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
-<li><b>Starlight</b> (§9): a light client that follows committee handoffs with registry-pinned keys and samples historical tickets, so a history forged with old committee keys still needs real GPU work <span class="lab m">measured</span>.</li>
+<li><b>Routed demand</b> (§8): paid jobs are routed two checkpoints after posting by a hash of block VRFs proposed after the job. The expected profit of self-dealing is negative whenever the useful-work bonus satisfies a simple bound, including when a coalition withholds its own blocks <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
+<li><b>Starlight</b> (§9): a light client that keeps only committee digests, so a handoff signed by the whole committee has a fixed size at any committee size, and that samples historical tickets, so a history forged with old committee keys still needs real GPU work <span class="lab m">measured</span>.</li>
 <li>An open, end-to-end implementation and evaluation (§10–11), with every stub disclosed.</li>
 </ol>
 <p>We do not claim a hardness proof, production readiness, or that useful work is economically sound. To our knowledge, based on our literature survey, no prior design combines these mechanisms. Each one has close relatives, discussed next.</p>
@@ -187,32 +190,43 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <div class="eq"><math display="block"><msub><mi>P</mi><mrow><mi>i</mi><mi>j</mi><mi>ℓ</mi></mrow></msub><mo>=</mo><msub><mrow><mo>(</mo><mi>A</mi><mo>+</mo><mi>E</mi><mo>)</mo></mrow><mrow><mi>i</mi><mi>ℓ</mi></mrow></msub><mo>·</mo><msub><mrow><mo>(</mo><mi>B</mi><mo>+</mo><mi>F</mi><mo>)</mo></mrow><mrow><mi>ℓ</mi><mi>j</mi></mrow></msub><mo>,</mo><mspace width="1em"/><mtext>cost </mtext><msup><mi>t</mi><mn>2</mn></msup><mi>r</mi><mtext> multiply-adds.</mtext></math></div>
 <p><b>Fold and ticket.</b> The fold scrambles every entry before summing, in two 32-bit lanes:</p>
 <div class="eq"><math display="block"><mi>φ</mi><mo>(</mo><mi>P</mi><mo>)</mo><mo>=</mo><mrow><mo>(</mo><munder><mo>∑</mo><mi>v</mi></munder><mtext>fmix32</mtext><mo>(</mo><mi>v</mi><mo>⊕</mo><msub><mi>k</mi><mi>a</mi></msub><mo>)</mo><mo>,</mo><munder><mo>∑</mo><mi>v</mi></munder><mtext>fmix32</mtext><mo>(</mo><mi>v</mi><mo>⊕</mo><msub><mi>k</mi><mi>b</mi></msub><mo>)</mo><mo>)</mo></mrow><mspace width="1em"/><mo>(</mo><mtext>mod </mtext><msup><mn>2</mn><mn>32</mn></msup><mo>)</mo><mo>,</mo></math></div>
-<p>The ticket hash is <math><mi>h</mi><mo>=</mo><mtext>BLAKE3</mtext><mo>(</mo><mi>σ</mi><mo>‖</mo><mi>i</mi><mo>‖</mo><mi>j</mi><mo>‖</mo><mi>ℓ</mi><mo>‖</mo><mi>φ</mi><mo>)</mo></math>, a single 52-byte compression. A ticket wins when the first 64 bits of <math><mi>h</mi></math> fall below the target. The design point is <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>, <math><mi>t</mi><mo>=</mo><mn>64</mn></math>, <math><mi>r</mi><mo>=</mo><mn>256</mn></math>, <math><mi>s</mi><mo>=</mo><mn>257</mn></math>.</p>
+<p>The ticket hash is <math><mi>h</mi><mo>=</mo><mtext>BLAKE3</mtext><mo>(</mo><mi>σ</mi><mo>‖</mo><mi>i</mi><mo>‖</mo><mi>j</mi><mo>‖</mo><mi>ℓ</mi><mo>‖</mo><mi>φ</mi><mo>)</mo></math>, a single 52-byte compression, where <math><mi>φ</mi></math> is the fold. A ticket wins when the first 64 bits of <math><mi>h</mi></math> fall below the target. The design point is <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>, <math><mi>t</mi><mo>=</mo><mn>64</mn></math>, <math><mi>r</mi><mo>=</mo><mn>256</mn></math>, <math><mi>s</mi><mo>=</mo><mn>257</mn></math>.</p>
 
 <h3>4.2 Verification</h3>
 <p>A ticket carries:</p>
 <ul>
 <li>the beacon, miner, roots and indices;</li>
+<li>the claimed fold <math><mi>φ</mi></math> of its slice;</li>
 <li>the raw blocks <math><msub><mi>A</mi><mrow><mi>i</mi><mi>ℓ</mi></mrow></msub></math> and <math><msub><mi>B</mi><mrow><mi>ℓ</mi><mi>j</mi></mrow></msub></math>;</li>
 <li>two Merkle paths of exact depth.</li>
 </ul>
 <p>The verifier then:</p>
 <ol>
 <li>rejects inputs outside <math><mo>[</mo><mo>−</mo><mn>64</mn><mo>,</mo><mn>63</mn><mo>]</mo></math>;</li>
+<li>hashes the claimed fold and rejects the ticket if it misses the target, which costs one hash;</li>
 <li>checks both openings;</li>
 <li>regenerates only the noise rows and columns the blocks touch;</li>
-<li>recomputes one slice, folds it and checks the hash.</li>
+<li>recomputes one slice, folds it, and requires exactly <math><mi>φ</mi></math>.</li>
 </ol>
+<p>The claim is what makes the miner do the work. If a ticket did not commit to its fold, a miner could skip the multiply, submit every candidate slice, and let validators find its winners. Pulsar's first implementation had this hole, and an adversarial review of the code found it. A miner that skips the multiply now has to guess 64 bits. Nodes also check a ticket before keeping or relaying it, so unworked candidates go no further than the first peer.</p>
 <p>Measured on one M3 core <span class="lab m">measured</span>:</p>
 <ul>
-<li>design parameters: {{bench.verify_design_bytes}} B per ticket, p50 {{bench.verify_design_p50}} µs, p99 {{bench.verify_design_p99}} µs;</li>
-<li>devnet parameters (<math><mi>n</mi><mo>=</mo><mn>512</mn></math>): {{bench.verify_devnet_bytes}} B, p50 {{bench.verify_devnet_p50}} µs.</li>
+<li>design parameters, on a quiet machine: {{bench.verify_design_bytes}} B per ticket, p50 {{bench.verify_design_p50}} µs, p99 {{bench.verify_design_p99}} µs;</li>
+<li>under heavy load from other processes, p50 {{bench.verify_loaded_p50}} µs. Interleaved with the new code under the same load, the code from before the claimed fold measured the same.</li>
 </ul>
 <p>The target was about 1 ms and about 32 KB <span class="lab t">target</span>.</p>
 
 <h3>4.3 Hardness</h3>
 <div class="thm"><span class="h">Conjecture 1 (slice hardness).</span> Under the final layout (dense outer factors, PermPath inner factors, <math><mi>s</mi><mo>≥</mo><mi>r</mi><mo>+</mo><mn>1</mn></math>, a nonlinear per-entry fold), no algorithm produces winning tickets at an amortized cost below <math><mo>(</mo><mn>1</mn><mo>−</mo><mi>o</mi><mo>(</mo><mn>1</mn><mo>)</mo><mo>)</mo><msup><mi>t</mi><mn>2</mn></msup><mi>r</mi></math> multiply-adds per slice, except through generic fast-multiplication speedups that apply equally to honest mining. <span class="lab c">conjecture</span></div>
-<p>The conjecture is in the spirit of cuPOW's Assumption 6.4 [1]. We cannot prove it. Instead we attacked it (Table 1). Every attack recomputes the same slices an honest miner would, checked for exact equality, and is timed on the same BLAS engine.</p>
+<p>The conjecture is in the spirit of cuPOW's Assumption 6.4 [1]. We cannot prove it in general, but it holds in a restricted model that covers every attack in Table 1 except D.</p>
+<div class="thm"><span class="h">Theorem A (depth-3 lower bound).</span> Consider programs that form any linear combinations of the noise entries for free, multiply them in pairs, and sum the products into outputs, paying one operation per product used by each output. Such a program may choose <math><mi>A</mi></math> and <math><mi>B</mi></math>, precompute anything that does not depend on the beacon, and reuse products across slices, chunks and beacons. If it outputs the slices in <math><mi>S</mi></math> correctly on more than a 1/32 fraction of noise values, it costs at least <math><mo>|</mo><mi>S</mi><mo>|</mo><msup><mi>t</mi><mn>2</mn></msup><mi>ρ</mi></math>, where <math><mi>ρ</mi><mo>=</mo><mtext>rank</mtext><mo>(</mo><msub><mi>D</mi><mi>ℓ</mi></msub><msubsup><mi>D</mi><mi>ℓ</mi><mo>′</mo></msubsup><mo>)</mo></math>. For PermPath, <math><mi>ρ</mi><mo>=</mo><mi>r</mi></math> for every seed, so honest mining is optimal in this model, with constant exactly 1. <span class="lab d">derived</span></div>
+<p class="proof">The degree-2 part of output <math><mo>(</mo><mi>x</mi><mo>,</mo><mi>y</mi><mo>)</mo></math> is <math><msub><mi>u</mi><mi>x</mi></msub><mo>(</mo><mi>D</mi><mi>D</mi><mo>′</mo><mo>)</mo><msub><mi>w</mi><mi>y</mi></msub></math>, a quadratic form of rank <math><mn>2</mn><mi>ρ</mi></math>. Each product of two linear forms contributes rank at most 2, so every output needs at least <math><mi>ρ</mi></math> products. An output that is correct on more than a 2/64 fraction of the grid must match exactly, by Schwartz–Zippel. The full proof is in the hardness research note [34], which also checks that <math><mi>ρ</mi><mo>/</mo><mi>r</mi></math> tracks every inner-layout break in Table 1.</p>
+<p>Theorem A does not cover algorithms that share partial sums of products: Strassen-style algorithms and attack D. That gap is why Conjecture 1 remains a conjecture. The same note gives two more results:</p>
+<ul>
+<li>with only true multiplications counted, one slice is as hard as a generic <math><mi>t</mi><mo>×</mo><mi>r</mi><mo>×</mo><mi>t</mi></math> product;</li>
+<li>over a prime field, an attack on a slice that costs <math><mi>T</mi></math> gives worst-case matrix multiplication in <math><mn>4</mn><mi>T</mi></math>.</li>
+</ul>
+<p>Instead of a general proof, we attacked the conjecture (Table 1). Every attack recomputes the same slices an honest miner would, checked for exact equality, and is timed on the same BLAS engine.</p>
 <div class="tbl">{{table:m0_attacks}}</div>
 <p>The breaks yield four design rules <span class="lab d">derived</span>:</p>
 <ol>
@@ -228,24 +242,43 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <ul>
 <li>it computes each 64×64 block chunk by chunk with float32 simdgroup matrices, exact because partial sums stay below <math><msup><mn>2</mn><mn>23</mn></msup></math>;</li>
 <li>it folds and hashes each slice;</li>
-<li>it optionally keeps exact int32 totals so the useful product comes out, then removes the noise.</li>
+<li>it optionally keeps exact int32 totals so the useful product comes out. For the useful product it builds the noise-correction factors <math><mi>L</mi><mo>=</mo><mo>[</mo><mi>A</mi><msub><mi>F</mi><mi>L</mi></msub><mo>|</mo><msub><mi>E</mi><mi>L</mi></msub><mo>]</mo></math> and <math><mi>R</mi><mo>=</mo><mo>[</mo><msub><mi>F</mi><mi>R</mi></msub><mo>;</mo><msub><mi>E</mi><mi>R</mi></msub><mi>B</mi><mo>′</mo><mo>]</mo></math> on the GPU, and subtracts <math><mi>L</mi><mi>R</mi></math> inside the same kernel before its one write, since <math><mi>A</mi><mi>B</mi><mo>=</mo><mi>A</mi><mo>′</mo><mi>B</mi><mo>′</mo><mo>−</mo><mi>L</mi><mi>R</mi></math>. Float partial sums move to int32 every few steps, chosen per job from the factors' bounds, so the product is exact for any input in range.</li>
 </ul>
 <p>On the 10-core M3 GPU (Table 2) <span class="lab m">measured</span>:</p>
 <ul>
 <li>tickets cost {{m0.overhead_min}}–{{m0.overhead_max}}% over our own plain GEMM kernel;</li>
-<li>recovering the useful product <math><mi>A</mi><mi>B</mi></math> exactly costs {{m0.useful_min}}–{{m0.useful_max}}% in total, falling as <math><mn>2</mn><mi>s</mi><mo>/</mo><mi>n</mi></math>.</li>
+<li>recovering the useful product <math><mi>A</mi><mi>B</mi></math> exactly costs {{m0.useful_min}}–{{m0.useful_max}}% in total, falling as <math><mn>2</mn><mi>s</mi><mo>/</mo><mi>n</mi></math>, which is the correction's share of the multiply-adds.</li>
 </ul>
-<p>A pure miner that keeps no useful output skips that noise removal. This is the usefulness gap in numbers.</p>
+<p>A pure miner that keeps no useful output skips that correction. This is the usefulness gap in numbers. With an unticketed correction its floor is <math><mn>2</mn><mi>s</mi><mo>/</mo><mi>n</mi></math> (12.5% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>). §4.5 removes most of it.</p>
+
+<h3>4.5 Closing the usefulness gap</h3>
+<div class="thm"><span class="h">Theorem B (known-product floor).</span> Suppose a scheme computes the useful product as a sum of layer products, <math><mi>A</mi><mi>B</mi><mo>=</mo><msub><mo>∑</mo><mi>ℓ</mi></msub><msub><mi>P</mi><mi>ℓ</mi></msub></math>, and tickets are functions of the layer products. If a miner may choose inputs whose product it already knows, it can produce every ticket while skipping one layer of its choice. This covers Pulsar's current design, cuPOW and Pearl. A useful miner then pays at least <math><msub><mi>d</mi><mtext>max</mtext></msub><mo>/</mo><mo>(</mo><mi>D</mi><mo>−</mo><msub><mi>d</mi><mtext>max</mtext></msub><mo>)</mo></math> more per ticket, where <math><mi>D</mi></math> is the total inner depth. <span class="lab d">derived</span></div>
+<p class="proof">With <math><mi>A</mi><mo>=</mo><mn>0</mn></math>, the product is zero, so <math><msub><mi>P</mi><msup><mi>ℓ</mi><mo>*</mo></msup></msub><mo>=</mo><mo>−</mo><msub><mo>∑</mo><mrow><mi>ℓ</mi><mo>≠</mo><msup><mi>ℓ</mi><mo>*</mo></msup></mrow></msub><msub><mi>P</mi><mi>ℓ</mi></msub></math> costs additions only. Reusing one computed pair under many miner identities works just as well, so no input-validity rule removes the premise. The proof and its consequences are in the usefulness-gap research note [34].</p>
+<p>Pulsar's current design is at twice this floor, because its whole correction, of depth <math><mn>2</mn><mi>s</mi></math>, earns nothing. <b>Construction T</b> appends the correction to the multiply as two more ticketed layers:</p>
+<math display="block"><mover><mi>A</mi><mo>~</mo></mover><mo>=</mo><mo>[</mo><mi>A</mi><mo>′</mo><mo>∣</mo><mo>−</mo><msub><mi>X</mi><mn>1</mn></msub><mo>∣</mo><mo>−</mo><msub><mi>E</mi><mi>L</mi></msub><mo>]</mo><mo>,</mo><mspace width="1em"/><mover><mi>B</mi><mo>~</mo></mover><mo>=</mo><mo>[</mo><mi>B</mi><mo>′</mo><mo>;</mo><msub><mi>F</mi><mi>R</mi></msub><mo>;</mo><msub><mi>W</mi><mn>2</mn></msub><mo>]</mo><mo>,</mo><mspace width="1em"/><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><mi>A</mi><msub><mi>F</mi><mi>L</mi></msub><mo>+</mo><msub><mi>E</mi><mi>L</mi></msub><mi>Π</mi><mo>,</mo><mspace width="1em"/><msub><mi>W</mi><mn>2</mn></msub><mo>=</mo><msub><mi>E</mi><mi>R</mi></msub><mi>B</mi><mo>′</mo><mo>−</mo><mi>Π</mi><msub><mi>F</mi><mi>R</mi></msub><mo>,</mo></math>
+<p>so <math><mover><mi>A</mi><mo>~</mo></mover><mover><mi>B</mi><mo>~</mo></mover><mo>=</mo><mi>A</mi><mo>′</mo><mi>B</mi><mo>′</mo><mo>−</mo><mi>A</mi><mi>F</mi><mo>−</mo><mi>E</mi><mi>B</mi><mo>′</mo><mo>=</mo><mi>A</mi><mi>B</mi></math> exactly <span class="lab d">derived</span>. The useful product is just the accumulator after the last layer, and the correction becomes mined work like any chunk.</p>
+<ul>
+<li><b>Π is drawn late.</b> It comes from a second seed, fixed by Merkle commitments to <math><mi>A</mi><msub><mi>F</mi><mi>L</mi></msub></math> and <math><msub><mi>E</mi><mi>R</mi></msub><mi>B</mi><mo>′</mo></math>. A miner therefore cannot choose those to cancel the <math><msub><mi>E</mi><mi>L</mi></msub><mi>Π</mi></math> term.</li>
+<li><b>Implementation.</b> The Metal miner matches a CPU reference bit for bit, for the second seed and every correction score, and its accumulator equals <math><mi>A</mi><mi>B</mi></math> even at extreme inputs <span class="lab m">measured</span>.</li>
+</ul>
+<div class="tbl">{{table:telescoped}}</div>
+<p>Reading <span class="lab m">measured</span>:</p>
+<ul>
+<li><b>With self-chosen inputs, T sits at the floor:</b> {{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> (floor {{tele.floor4096}}%) and {{tele.gap8192}}% at 8192 (floor {{tele.floor8192}}%), down from {{tele.today4096}}% and {{tele.today8192}}%.</li>
+<li><b>Bound inputs should close the gap.</b> If inputs come only from routed jobs or the beacon, no miner knows its product, and the gap should vanish. It doesn't yet ({{tele.bound4096}}% and {{tele.bound8192}}%), because the correction layers still cost about 1.4× a main chunk per multiply-add: their wider operands force more frequent float-to-integer flushes. Splitting them into int8 limbs would make them identical to main chunks, on Apple and on NVIDIA int8 tensor cores [34].</li>
+<li><b>Not yet wired into the chain.</b> T is in the miner and the reference, but the chain does not yet accept correction-layer tickets or bind inputs to jobs.</li>
+</ul>
 <div class="tbl">{{table:m0_gpu}}</div>
 
 <h2 id="clocks">5 Two clocks and gravity</h2>
 <p><b>Orbits.</b> Views are grouped into orbits. When the first finalized block of orbit <math><mi>k</mi></math> is applied, every node computes three things from the state before that block:</p>
 <ul>
 <li>the beacon for orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>;</li>
-<li>the committee for orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>, which is every validator with positive gravity, weighted by it;</li>
+<li>the committee for orbit <math><mi>k</mi><mo>+</mo><mn>2</mn></math>, which is every validator with positive gravity, weighted by it, frozen two orbits ahead;</li>
 <li>the ticket target, by a ±2× controller toward a set number of tickets per orbit.</li>
 </ul>
-<p>Tickets mined in orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math> therefore decide who votes in orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>, and everything is deterministic given the finalized chain.</p>
+<p>Tickets mined up to orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math> therefore decide who votes in orbit <math><mi>k</mi><mo>+</mo><mn>2</mn></math>, and everything is deterministic given the finalized chain. A slash removes the validator from every committee that is frozen but not yet in use, so the early freeze does not extend a slashed validator's power. Nodes use a committee only once its beacon is fixed, after which it never changes.</p>
+<p><b>Randomness.</b> Every block carries its proposer's BLS signature on (orbit, view, beacon) as a VRF. The VRF is checked before anyone votes for the block, and it is unique, so a proposer cannot grind it by changing the block's contents. Beacon(<math><mi>k</mi><mo>+</mo><mn>1</mn></math>) hashes beacon(<math><mi>k</mi></math>) with the VRF outputs of every finalized block of orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math>. Nobody knows it until the last of those blocks exists. That block's leader can withhold the block, which gives it one extra choice, but it cannot pick the value. The committee the beacon draws from was frozen before orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math> began, so no block whose VRF feeds a beacon can also shape the weights that beacon picks from <span class="lab d">derived</span>. A threshold beacon would remove the withholding choice; we have not built one.</p>
 <p><b>Gravity.</b> Each accepted ticket grants reward <math><mi>R</mi></math>, vesting linearly over <math><mi>V</mi></math> blocks. A validator's gravity is its unvested total:</p>
 <div class="eq"><math display="block"><msub><mi>G</mi><mi>v</mi></msub><mo>(</mo><mi>h</mi><mo>)</mo><mo>=</mo><munder><mo>∑</mo><mrow><mi>g</mi><mo>∈</mo><msub><mtext>grants</mtext><mi>v</mi></msub></mrow></munder><msub><mi>a</mi><mi>g</mi></msub><mo>·</mo><mo>max</mo><mrow><mo>(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>−</mo><mfrac><mrow><mi>h</mi><mo>−</mo><msub><mi>h</mi><mi>g</mi></msub></mrow><mi>V</mi></mfrac><mo>)</mo></mrow><mo>.</mo></math></div>
 <p>Gravity cannot be transferred, so it cannot be bought on a market. It is burned in full on proven equivocation. Because the jury lottery and job routing also draw on gravity, one vesting window protects every layer.</p>
@@ -255,14 +288,36 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <p>Not implemented in the MVP: delegation, per-validator caps, and an inactivity leak that drains offline validators.</p>
 
 <h2 id="spin">6 Spin consensus</h2>
-<p><b>Protocol.</b> Each view has a leader, chosen by a gravity-weighted draw from <math><mi>H</mi><mo>(</mo><mtext>beacon</mtext><mo>,</mo><mtext>view</mtext><mo>)</mo></math>. The leader proposes a block extending a notarized parent, with every view in between nullified.</p>
+<p><b>Protocol.</b> Each view has a leader, chosen by a gravity-weighted draw from <math><mi>H</mi><mo>(</mo><mtext>beacon</mtext><mo>,</mo><mtext>view</mtext><mo>)</mo></math> among the validators not benched (below). The leader proposes a block extending a notarized parent, with every view in between nullified.</p>
 <ul>
 <li>Validators vote <em>notarize</em> on the first valid proposal.</li>
 <li>On a notarization, meaning votes worth at least <math><mo>⌊</mo><mn>2</mn><mi>W</mi><mo>/</mo><mn>3</mn><mo>⌋</mo><mo>+</mo><mn>1</mn></math> of the weight, they vote <em>finalize</em> unless they already voted to nullify, and move on.</li>
-<li>A view that times out is nullified.</li>
+<li>A view is nullified when it times out, or as soon as the checked notarize votes leave every block short of a quorum even if all the weight yet to vote joined it. Nullifying is always safe, because a validator never finalizes a view it nullified.</li>
 <li>A finalization finalizes the block and all its ancestors.</li>
-<li>Certificates are BLS aggregates with a signer bitmap.</li>
+<li>Certificates are BLS aggregates with a signer bitmap. Nodes tally votes before checking them and check a quorum's signatures as one aggregate. If that fails, they check each vote and drop the forgeries. A vote that conflicts with a stored one is checked at once, so equivocation evidence always carries two valid signatures. In an interleaved A/B of 13-node devnets this cut each node's state-machine CPU from {{ab.cpu_before}} to {{ab.cpu_after}} of a core, and moved finality p99 from {{ab.p99_before}} to {{ab.p99_after}} ms <span class="lab m">measured</span>.</li>
 <li>Nodes forward certificates once and fetch blocks they missed.</li>
+</ul>
+<p><b>Liveness under faulty leaders.</b> Three rules keep the views of faulty leaders cheap. Safety depends on none of them.</p>
+<ul>
+<li><b>Hopeless views end early.</b> The rule above ends an equivocating leader's view in about two message delays instead of a timeout. Only signatures that have been checked count, so forged votes cannot end an honest view.</li>
+<li><b>Leader reputation.</b> The views between two consecutive finalized blocks were nullified, so the ledger knows whose leader slots failed. As in DiemBFT v4 [31], checkpoint <math><mi>k</mi></math> draws its leaders from the committee minus the slashed and minus validators benched by misses before checkpoint <math><mi>k</mi><mo>−</mo><mn>1</mn></math>.
+  <ul>
+  <li>A strike is one episode of misses. The first benches a validator for 10 checkpoints after its last miss, each further strike doubles that, and leading a finalized block clears the record.</li>
+  <li>If the benched hold half the weight, the bench is ignored: misses that widespread point at the network, not the leaders.</li>
+  <li>A node whose ledger lags uses the newest bench it has, and accepts a certified block from any committee member. A disagreement about the leader costs at most a view.</li>
+  <li>An adversary that controls network timing can make honest leaders' views fail and get them benched. Because the bench is ignored once it holds half the weight, this at most doubles the adversary's share of leader slots. Safety is unaffected <span class="lab d">derived</span>.</li>
+  </ul></li>
+<li><b>Adaptive timeouts.</b> A validator doubles its timeout, up to 8×, when a view it voted for fails to certify in time right after another failed view, and trims it by 10% per notarized view. The timeout then outgrows a network delay it was not configured for, as view-change timers do in PBFT [32].
+  <ul>
+  <li>One failure is not enough. A faulty leader can stage one in its own view by sending a prompt proposal to too few voters, and would need back-to-back leader slots to repeat it.</li>
+  <li>A view with no proposal never grows the timeout. Its leader is at fault, and the bench handles that.</li>
+  </ul></li>
+</ul>
+<p>In the simulated attack study (§11, Table 8b), these rules took the honest chain's progress over a 60 s run as follows <span class="lab s">simulated</span>:</p>
+<ul>
+<li>under equivocating coalitions of 15%, 20% and 33% of gravity, from {{live.eq_before}} to {{live.eq_after}} of the all-honest baseline;</li>
+<li>under silent coalitions of the same sizes, from {{live.si_before}} to {{live.si_after}}, settling to {{live.si_long}} in the second half of a {{live.long_s}} s run;</li>
+<li>under a standing 2 s delay between two network halves, from {{live.part_before}} to {{live.part_after}} finalized blocks, instead of halting.</li>
 </ul>
 <p><b>Guarantees.</b> Safety and liveness for <math><mi>α</mi><mo>&lt;</mo><mn>1</mn><mo>/</mo><mn>3</mn></math> follow from Simplex [10]. Treat a validator of weight <math><mi>w</mi></math> as <math><mi>w</mi></math> unit voters controlled by one party; quorum intersection is unchanged <span class="lab d">derived</span>. We give no new proof, and our implementation is unverified.</p>
 <div class="thm"><span class="h">Proposition 2 (accountable safety).</span> If two conflicting blocks of the same view are both finalized, signers holding at least one third of the weight signed finalize votes for both, and their votes are evidence that burns their gravity. <span class="lab d">derived</span></div>
@@ -302,27 +357,44 @@ which anyone can match against the registry and slash. <span class="lab d">deriv
 <div class="tbl">{{table:deanon}}</div>
 
 <h2 id="demand">8 Routed demand</h2>
-<p><b>Mechanism.</b> A user posts a job: a whitelisted model, a fee <math><mi>F</mi></math> that is locked, and a commitment to the input. Jobs posted in orbit <math><mi>k</mi><mo>−</mo><mn>1</mn></math> are routed with the beacon for orbit <math><mi>k</mi><mo>+</mo><mn>1</mn></math>, which is fixed only after they were posted. Routing draws a server weighted by gravity from all holders.</p>
+<p><b>Mechanism.</b> A user posts a job: a whitelisted model, a fee <math><mi>F</mi></math> that is locked, and a commitment to the input. Routing runs on the checkpoint beat, not the orbit clock. A job posted in checkpoint <math><mi>c</mi></math> is routed at the start of checkpoint <math><mi>c</mi><mo>+</mo><mn>2</mn></math> or later. The routing value is a running hash of every finalized block's VRF, and by then it must hold at least half a checkpoint of blocks proposed after the job's own block. Routing draws a server weighted by gravity from the orbit's committee, which in the MVP is every gravity holder. A job therefore waits seconds for its server, not an orbit. If views were skipped, it waits longer instead of becoming predictable. Refunds count finalized blocks after routing, not time, so a stall cannot refund a job before its server could answer.</p>
 <p><b>Settlement.</b> The server returns a result with a job-bound slice ticket: a valid slice whose <math><mi>A</mi></math> root is the model's registered weight root, whose <math><mi>B</mi></math> root is the job's input root, and whose seed is bound to the server. Then:</p>
 <ul>
 <li>a fraction <math><mi>β</mi></math> of the fee is burned;</li>
 <li>the server receives <math><mo>(</mo><mn>1</mn><mo>−</mo><mi>β</mi><mo>)</mo><mi>F</mi></math> plus a bonus <math><mi>B</mi></math>, paid as liquid balance and never as gravity;</li>
 <li>overdue jobs are refunded.</li>
 </ul>
-<p>We do not check that the input really came from a model's activations, which a replay check such as TOPLOC [24] would do (stubbed in the MVP, §10).</p>
 <div class="thm"><span class="h">Proposition 5 (self-dealing).</span> A coalition holding share <math><mi>s</mi></math> of gravity that posts a fake job expects to get back <math><mi>s</mi><mo>(</mo><mo>(</mo><mn>1</mn><mo>−</mo><mi>β</mi><mo>)</mo><mi>F</mi><mo>+</mo><mi>B</mi><mo>)</mo></math>. Faking loses money if and only if <math><mi>B</mi><mo>&lt;</mo><mi>F</mi><mo>(</mo><mn>1</mn><mo>/</mo><mi>s</mi><mo>−</mo><mn>1</mn><mo>+</mo><mi>β</mi><mo>)</mo></math>. <span class="lab d">derived</span></div>
-<p class="proof">The job lands on the coalition with probability <math><mi>s</mi></math>. The beacon is fixed after posting, so the poster cannot grind it. The poster pays <math><mi>F</mi></math> in every case.</p>
+<p class="proof">The job lands on the coalition with probability <math><mi>s</mi></math>, because the routing value mixes VRFs of blocks proposed after the job, which neither the poster nor the leader that included the job can predict. The poster pays <math><mi>F</mi></math> in every case.</p>
+<div class="thm"><span class="h">Proposition 5′ (self-dealing with withholding).</span> Suppose the coalition also leads the last <math><mi>j</mi></math> blocks before a routing beat with probability <math><msup><mi>s</mi><mi>j</mi></msup><mo>(</mo><mn>1</mn><mo>−</mo><mi>s</mi><mo>)</mo></math> and may withhold any of them. It then chooses among up to <math><msup><mn>2</mn><mi>j</mi></msup></math> routing values, and lands a job with probability at most
+<math display="block"><msub><mi>p</mi><mi>w</mi></msub><mo>(</mo><mi>s</mi><mo>)</mo><mo>=</mo><munder><mo>∑</mo><mrow><mi>j</mi><mo>≥</mo><mn>0</mn></mrow></munder><msup><mi>s</mi><mi>j</mi></msup><mo>(</mo><mn>1</mn><mo>−</mo><mi>s</mi><mo>)</mo><mo>(</mo><mn>1</mn><mo>−</mo><msup><mo>(</mo><mn>1</mn><mo>−</mo><mi>s</mi><mo>)</mo><msup><mn>2</mn><mi>j</mi></msup></msup><mo>)</mo><mo>,</mo></math>
+so faking loses money if <math><mi>B</mi><mo>&lt;</mo><mi>F</mi><mo>(</mo><mn>1</mn><mo>/</mo><msub><mi>p</mi><mi>w</mi></msub><mo>−</mo><mn>1</mn><mo>+</mo><mi>β</mi><mo>)</mo></math>. <span class="lab d">derived</span></div>
+<p class="proof">Each withheld block removes one VRF from the routing value and leaves a different, equally unpredictable value, so a coalition holding the last <math><mi>j</mi></math> leaders sees up to <math><msup><mn>2</mn><mi>j</mi></msup></math> independent draws and keeps any that hit it. Each draw hits it with probability <math><mi>s</mi></math>. Withholding costs it the view (a timeout), which we do not price. Table 5 gives <math><msub><mi>p</mi><mi>w</mi></msub></math> and the resulting largest safe bonus.</p>
 <p>This does not certify that demand is real, which Demirel shows to be impossible from receipts [7]. It removes the poster's ability to choose who is paid, so faking demand is a priced loss. Table 5 confirms the routing distribution and the losses <span class="lab s">simulated</span>.</p>
 <div class="tbl">{{table:demand}}</div>
+<p><b>Verified results.</b> Payment waits until the result can be checked, using a row-claim variant of Freivalds' check.</p>
+<ol>
+<li>With its ticket, the server commits a Merkle root over the rows of <math><mi>C</mi><mo>=</mo><mi>A</mi><mi>B</mi></math> and locks a bond of twice the fee.</li>
+<li>At a later beat, under the routing rule, the ledger draws a challenge <math><mi>r</mi><mo>∈</mo><msubsup><mi>𝔽</mi><mi>p</mi><mi>n</mi></msubsup></math> from block VRFs, with <math><mi>p</mi><mo>=</mo><msup><mn>2</mn><mn>61</mn></msup><mo>−</mo><mn>1</mn></math>.</li>
+<li>The server posts the sketch <math><mi>z</mi><mo>=</mo><mi>B</mi><mi>r</mi></math> and <math><mi>y</mi><mo>=</mo><mi>A</mi><mi>z</mi></math>, plus a few audit rows of <math><mi>C</mi></math> chosen by <math><mi>r</mi></math>. Validators check the sketch against the public inputs and the audit rows against the sketch.</li>
+<li>During a fraud window, anyone holding <math><mi>C</mi></math> can post one committed row with <math><msub><mi>C</mi><mi>i</mi></msub><mi>r</mi><mo>≠</mo><msub><mi>y</mi><mi>i</mi></msub></math>. The poster is then refunded and takes half the bond, the rest is burned, and the server is slashed. The bounty goes to the poster, not the submitter, because a broadcast proof could be copied by whoever includes it.</li>
+</ol>
+<div class="thm"><span class="h">Proposition 6 (verified results).</span> If <math><mi>C</mi><mo>≠</mo><mi>A</mi><mi>B</mi></math>, then whatever sketch the server posts, some row of <math><mi>B</mi></math>, <math><mi>A</mi></math> or <math><mi>C</mi></math> violates its equation, except with probability about <math><mn>1</mn><mo>/</mo><mi>p</mi></math>. If <math><mi>C</mi><mo>=</mo><mi>A</mi><mi>B</mi></math> and the sketch is honest, no row does, so honest servers cannot be framed. <span class="lab d">derived</span></div>
+<p class="proof">Let <math><mi>D</mi><mo>=</mo><mi>C</mi><mo>−</mo><mi>A</mi><mi>B</mi><mo>≠</mo><mn>0</mn></math>. Its entries are below <math><mi>p</mi></math> in absolute value, so <math><mi>D</mi></math> is nonzero mod <math><mi>p</mi></math>. If every row equation held, then <math><mi>C</mi><mi>r</mi><mo>=</mo><mi>y</mi><mo>=</mo><mi>A</mi><mi>B</mi><mi>r</mi></math>, so <math><mi>D</mi><mi>r</mi><mo>=</mo><mn>0</mn></math>. Because <math><mi>D</mi></math> is fixed before <math><mi>r</mi></math>, for a nonzero row of <math><mi>D</mi></math> this has probability at most <math><mn>1</mn><mo>/</mo><mi>p</mi></math> (the Schwartz–Zippel argument behind Freivalds' check [33]).</p>
+<p>Every check touches one committed row, so a fraud proof is one row and its Merkle path, and needs no bisection game. Full detection needs someone who holds <math><mi>C</mi></math>, normally the user. The audit rows alone catch a single bad row with probability about <math><mi>q</mi><mo>/</mo><mi>n</mi></math>, and no sampler of a plain commitment does better. In the simulator, a server that corrupts one entry of each product is caught and slashed in every job a user checked, and honest servers keep being paid <span class="lab s">simulated</span>. Two things are not checked:</p>
+<ul>
+<li>that the input came from a model's activations, which a replay check such as TOPLOC [24] would do (stubbed, §10);</li>
+<li>that the user actually receives <math><mi>C</mi></math>, which is a fair-exchange problem.</li>
+</ul>
 
 <h2 id="light">9 Starlight light client</h2>
-<p><b>Handoffs.</b> A light client trusts the genesis committee. Each orbit, at least two thirds of the current committee sign a handoff digest covering the orbit, the next committee's root and the previous orbit's ticket root. The client checks one aggregate signature.</p>
+<p><b>Handoffs.</b> A light client trusts the genesis committee and keeps each committee only as a digest: a Merkle root over its members, the sum of their BLS keys, the total weight and the size. Each orbit, at least two thirds of the current committee sign a handoff covering the orbit, the next committee's digest and the previous orbit's ticket root. The handoff lists only the members that did not sign, each with its Merkle path. The client subtracts their keys from the committee key, checks one aggregate signature against the result, and checks that the remaining weight is a two-thirds quorum. A handoff signed by the whole committee therefore has the same size at any committee size. Each missing signer adds its key, weight and path, so nodes keep rebuilding the certificate as late signatures arrive.</p>
 <p><b>Hardening.</b> Two rules come from security review.</p>
 <ul>
-<li>Every key in a committee must belong to the proof-of-possession registry, which blocks rogue-key aggregates.</li>
+<li>A member proven absent must be in the committee (its Merkle path must verify), and claiming a signer is absent breaks the key subtraction. Together these block forged absence lists. Keys in a skipped-to committee must belong to the proof-of-possession registry, which blocks rogue-key aggregates.</li>
 <li>Handoffs must move the orbit forward, which blocks rollback.</li>
 </ul>
-<p><b>Skipping.</b> A client that was offline may skip ahead once signers holding at least one third of its <em>trusted</em> committee's weight have signed a later committee.</p>
+<p><b>Skipping.</b> A client that was offline may skip ahead once signers holding at least one third of its <em>trusted</em> committee's weight have signed a later committee. A skip sends the trusted and the claimed member lists, so it costs bytes linear in the committee size, but only once per skip. To check a block's finality certificate, which names signers by bitmap, the client fetches that orbit's member list once and matches it to the verified digest.</p>
 <p><b>Work for the past.</b> The client samples historical tickets from the committee-signed ticket roots and verifies each one. Buying old committee keys is then not enough to forge history; the forger must redo the GPU work. A light client of a proof-of-stake chain has no equivalent check.</p>
 <p><b>Results.</b> In the devnets the client:</p>
 <ul>
@@ -330,13 +402,12 @@ which anyone can match against the registry and slash. <span class="lab d">deriv
 <li>verified a finality certificate and a payment's Merkle inclusion;</li>
 <li>checked a historical ticket from every closed orbit <span class="lab m">measured</span>.</li>
 </ul>
-<p><b>Size.</b> Handoffs carry explicit committee lists, so their size grows with the committee (Table 6, measured sizes; yearly figures are size × count <span class="lab d">derived</span>). The target was about 3 MB a year <span class="lab t">target</span>.</p>
+<p><b>Size.</b> Table 6 gives measured sizes; yearly figures are size × count <span class="lab d">derived</span>. The target was about 3 MB a year <span class="lab t">target</span>.</p>
 <ul>
-<li>Following every hourly orbit, it is met only by very small committees.</li>
-<li>With daily skipping, committees up to about 50 meet it.</li>
-<li>With weekly skipping, a committee of 150 meets it.</li>
+<li>With the whole committee signing, a handoff is {{handoff.full_bytes}} bytes at every committee size from 4 to {{handoff.max_committee}}, {{handoff.full_mb}} MB a year when following every hourly orbit. The target is met.</li>
+<li>Each absent signer adds {{handoff.absent_min}}–{{handoff.absent_max}} bytes, growing with <math><msub><mo>log</mo><mn>2</mn></msub><mi>N</mi></math>. One absent member in a committee of 150 gives {{handoff.one150_mb}} MB a year, against {{handoff.prev150_mb}} MB for the previous format, which carried the whole committee. The target therefore needs near-full handoff participation, or skipping.</li>
 </ul>
-<p>Constant-size handoffs need a threshold group key, which needs a DKG, or SNARK compression as in Plumo [23]. Neither is implemented.</p>
+<p>This needs no DKG. A threshold group key or SNARK compression as in Plumo [23] would also hide absent signers, but neither is implemented.</p>
 <div class="tbl">{{table:handoff}}</div>
 
 <h2 id="impl">10 Implementation</h2>
@@ -344,7 +415,7 @@ which anyone can match against the registry and slash. <span class="lab d">deriv
 <ul>
 <li><b>Node:</b> a deterministic state machine. Messages and timers go in; messages and timers come out.</li>
 <li><b>Drivers:</b> a discrete-event simulator in virtual time, and a multi-process devnet. The devnet is a TCP mesh on localhost in which every link delays frames by an emulated one-way latency.</li>
-<li><b>Load:</b> each devnet node mines real slice tickets on a background thread and generates client load.</li>
+<li><b>Load:</b> each devnet node mines real slice tickets on a background thread, on the Metal GPU with the same kernel as M0, and generates client load.</li>
 <li><b>Tests:</b> {{meta.tests}} pass.</li>
 </ul>
 <div class="tbl">{{table:stubs}}</div>
@@ -362,31 +433,38 @@ which anyone can match against the registry and slash. <span class="lab d">deriv
 <li><b>13-node tail:</b> the devnet's p99 sits above target. The simulator, with the same network and no compute, stays below it, so the gap is CPU contention.</li>
 <li><b>Cross-node agreement:</b> no two nodes disagreed on any finalized height in any run <span class="lab m">measured</span>.</li>
 </ul>
-<p><b>Attacks on consensus</b> (Table 8) <span class="lab s">simulated</span>. The attacker:</p>
+<p><b>Attacks on consensus</b> (Table 8) <span class="lab s">simulated</span>. Two kinds of coalition:</p>
 <ul>
-<li>sends conflicting blocks to two honest halves;</li>
-<li>votes for both blocks, and sends each vote only to the matching half;</li>
-<li>in some runs, also delays honest traffic across the halves.</li>
+<li>An <em>equivocating</em> coalition sends conflicting blocks to two honest halves, votes for both, and sends each vote only to the matching half. In some runs it also delays honest traffic across the halves by 2 s.</li>
+<li>A <em>silent</em> coalition sends nothing, as crashed or withholding validators would.</li>
 </ul>
 <div class="tbl">{{table:consensus}}</div>
 <figure><svg id="fig-cons" viewBox="0 0 760 250" role="img" aria-label="Honest liveness under attack by attacker gravity share"></svg>
-<figcaption><b>Figure 2.</b> Honest finalized height relative to an all-honest baseline, by attacker share. Red marks show runs with conflicting finality: only 40% with network control. Simulated.</figcaption></figure>
+<figcaption><b>Figure 2.</b> Honest finalized height over 60 s relative to an all-honest baseline, by attacker share and kind. Red marks show runs with conflicting finality: only 40% with network control. Simulated.</figcaption></figure>
 <p><b>Reading.</b></p>
 <ul>
 <li>At or below one third of gravity, safety held in every run.</li>
 <li>Beyond it, safety broke only when the adversary also controlled network timing. The evidence then slashed exactly the attackers.</li>
-<li>Liveness under attack is poor. The views that attackers lead are lost, and a standing partition halts progress, as BFT protocols do under asynchrony.</li>
+<li>Liveness degrades gracefully under the rules of §6. Equivocators cost little, because their views end within two message delays. Silent validators cost a timeout per view they lead until they are benched, and benches lengthen with each return. A standing 2 s partition slows the chain to the speed of the slow link instead of halting it.</li>
+<li>At 40% silent, the honest 60% cannot form a quorum and the chain halts, as any protocol with a two-thirds quorum must.</li>
 </ul>
 
 <h2 id="limits">12 Limitations and open problems</h2>
 <ul>
 <li><b>Hardness is a conjecture.</b> Conjecture 1 is unproven. Our attacks cover the classes in Table 1, not all attacks. The fold uses <span class="mono">fmix32</span>, a mixing function rather than a vetted primitive.</li>
-<li><b>Useful mining costs more than pure mining.</b> A pure miner skips noise removal and so pays {{m0.useful_min}}–{{m0.useful_max}}% less than a useful one on our GPU. This is why consensus weight never depends on usefulness.</li>
-<li><b>Stubs.</b> The zero-knowledge seal proof, the threshold beacon, DKG, the inference replay check and private inputs are all stubbed or missing (§10).</li>
+<li><b>The usefulness gap is smaller, not gone.</b>
+  <ul>
+  <li>With the correction unticketed, a pure miner pays {{m0.useful_min}}–{{m0.useful_max}}% less than a useful one on our GPU.</li>
+  <li>Construction T brings this to the proven floor of Theorem B ({{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>) while miners choose their inputs.</li>
+  <li>Binding inputs to jobs should remove the rest, but correction layers still cost more per multiply-add, and T is not yet integrated into the chain.</li>
+  <li>Consensus weight therefore still never depends on usefulness.</li>
+  </ul></li>
+<li><b>Stubs.</b> The zero-knowledge seal proof, input provenance (a replay check), delivery of results to users, and private inputs are stubbed or missing. There is no threshold beacon, so the last leaders of an orbit or routing window can withhold blocks to bias randomness (§5, §8).</li>
 <li><b>Jurors are visible on the network.</b> Direct broadcast deanonymizes every vote, and relays alone are not enough over time.</li>
+<li><b>Leader reputation is a heuristic.</b> A silent validator still costs a timeout for each view it leads before its bench takes effect, up to two checkpoints per episode. A leader whose block was notarized but then skipped is blamed as if it had missed. An adversary with network control can bench honest leaders, within the bound of §6.</li>
 <li><b>Thresholds.</b> The visible committee tolerates <math><mi>α</mi><mo>&lt;</mo><mn>1</mn><mo>/</mo><mn>3</mn></math>, and the jury at practical sizes less, where Nakamoto consensus tolerates up to one half.</li>
-<li><b>Light client.</b> It meets its size target only with skipping or small committees.</li>
-<li><b>Scope.</b> One machine with emulated latency, small committees, short runs, and no persistence, state sync or smart contracts. Routing is per orbit, so jobs are batch work, and inputs are visible to servers.</li>
+<li><b>Light client.</b> It meets its size target when nearly every committee member signs each handoff; every absent signer costs a Merkle path.</li>
+<li><b>Scope.</b> One machine with emulated latency, small committees, short runs, and no persistence, state sync or smart contracts. Jobs are routed within seconds, but tickets need batches of at least 64 rows, so token-by-token decoding is not a fit, and inputs are visible to servers.</li>
 </ul>
 
 <h2 id="refs">References</h2>
@@ -421,6 +499,10 @@ which anyone can match against the registry and slash. <span class="lab d">deriv
 <li>Pearl Research Labs. Pearl FP8 whitepaper (draft). <a href="https://pearlresearch.ai/Pearl_Whitepaper.pdf" target="_blank" rel="noopener">pearlresearch.ai</a>, 2026.</li>
 <li>Y. Bar-On, I. Komargodski, O. Weinstein. Proof of Work With External Utilities. <a href="https://arxiv.org/abs/2505.21685" target="_blank" rel="noopener">arXiv:2505.21685</a>, 2025.</li>
 <li>Commonware. Simplex consensus (commonware-consensus). <a href="https://docs.rs/commonware-consensus/latest/src/commonware_consensus/simplex/mod.rs.html" target="_blank" rel="noopener">docs.rs</a>.</li>
+<li>The Diem Team. DiemBFT v4: State Machine Replication in the Diem Blockchain. <a href="https://developers.diem.com/papers/diem-consensus-state-machine-replication-in-the-diem-blockchain/2021-08-17.pdf" target="_blank" rel="noopener">developers.diem.com</a>, 2021.</li>
+<li>M. Castro, B. Liskov. Practical Byzantine Fault Tolerance. OSDI 1999.</li>
+<li>R. Freivalds. Probabilistic Machines Can Use Less Running Time. IFIP Congress 1977.</li>
+<li>Pulsar research notes: <span class="mono">research/hardness.md</span> (restricted-model lower bounds, reductions and attacks) and <span class="mono">research/verified-jobs.md</span> (row-claim Freivalds), in the source repository.</li>
 </ol>
 </article>
 
@@ -462,6 +544,11 @@ window.PULSAR_DATA = {{json:data}};
   const cons = D.consensus;
   const W2 = 760, H2 = 250, m2 = { l: 60, r: 20, t: 16, b: 46 };
   const shares = [...new Set(cons.map(c => c.share))];
+  const SERIES = [
+    { key: "equivocate", opacity: 1, label: "equivocating" },
+    { key: "silent", opacity: .62, label: "silent" },
+    { key: "partition", opacity: .3, label: "equivocating + 2 s cross-half delay" },
+  ];
   const gw = (W2 - m2.l - m2.r) / shares.length;
   const y2 = v => H2 - m2.b - v * (H2 - m2.t - m2.b);
   [0, 0.25, 0.5, 0.75, 1].forEach(v => {
@@ -472,17 +559,20 @@ window.PULSAR_DATA = {{json:data}};
     const x0 = m2.l + i * gw + gw * 0.15;
     text(g, m2.l + i * gw + gw / 2, H2 - m2.b + 16, Math.round(s * 100) + "% attacker", { "text-anchor": "middle", class: "ink" });
     cons.filter(c => c.share === s).forEach(c => {
-      const w = gw * 0.32, xx = x0 + (c.partition ? w + 6 : 0);
-      el("rect", { x: xx, y: y2(c.live), width: w, height: y2(0) - y2(c.live), style: `fill:var(--accent);opacity:${c.partition ? .4 : 1}` }, g);
+      const k = SERIES.findIndex(q => q.key === c.series);
+      const w = gw * 0.22, xx = x0 + k * (w + 4);
+      el("rect", { x: xx, y: y2(c.live), width: w, height: y2(0) - y2(c.live), style: `fill:var(--accent);opacity:${SERIES[k].opacity}` }, g);
       if (c.violations > 0) {
         el("circle", { cx: xx + w / 2, cy: y2(c.live) - 10, r: 5, style: "fill:#C0392B" }, g);
         text(g, xx + w / 2, y2(c.live) - 20, c.violations + " violations", { "text-anchor": "middle", style: "fill:#C0392B" });
       }
     });
   });
-  el("rect", { x: m2.l, y: H2 - 18, width: 10, height: 10, style: "fill:var(--accent)" }, g);
-  text(g, m2.l + 16, H2 - 9, "no network control", {});
-  el("rect", { x: m2.l + 150, y: H2 - 18, width: 10, height: 10, style: "fill:var(--accent);opacity:.4" }, g);
-  text(g, m2.l + 166, H2 - 9, "with 2 s cross-half delay (network adversary)", {});
+  let lx = m2.l;
+  SERIES.forEach(q => {
+    el("rect", { x: lx, y: H2 - 18, width: 10, height: 10, style: `fill:var(--accent);opacity:${q.opacity}` }, g);
+    text(g, lx + 16, H2 - 9, q.label, {});
+    lx += 40 + q.label.length * 6.4;
+  });
 })();
 </script>

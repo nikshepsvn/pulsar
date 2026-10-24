@@ -122,18 +122,31 @@ def m0_attack_table() -> str:
         ["Attack", "Layout", "MACs (n=4096)", "Core time", "Result"], rows, {2, 3})
 
 
+# Only runs whose GEMM baseline is near the clean rate (about 1.1–1.2 TMAC/s on this GPU). The
+# reproduction's n = 8192 and 16384 runs were taken while other work shared the GPU (best GEMM
+# 558 ms and 8,578 ms), so n = 8192 comes from the Construction T run (same modes, s = 288) and
+# n = 16384 is left out until a clean run exists.
+GPU_ROWS = ["m0_gpu_n4096.json", "m0_telescoped_n8192.json"]
+
+
 def m0_gpu_rows() -> tuple[str, dict]:
+    # Ratios of minimum times: each configuration's least-disturbed run. Medians drift when the
+    # GEMM baseline and the mining runs see different heat, as in the n = 8192 run.
     rows, over, useful = [], [], []
-    for n in (4096, 8192, 16384):
-        d = load(f"m0_gpu_n{n}.json")
-        over.append(d["overhead_mine_vs_gemm"] * 100)
-        useful.append(d["overhead_useful_vs_gemm"] * 100)
-        rows.append([str(n), f'{d["gemm_baseline_ms"]:.1f} ms', f'{d["gemm_tmacs"]:.2f}', pct(d["overhead_mine_vs_gemm"]),
-                     pct(d["overhead_incl_noise_vs_gemm"]), pct(d["overhead_useful_vs_gemm"]), f'{d["slices_per_s"] / 1e6:.2f} M',
-                     f'{d["verify_us"]["p50"]:.0f} µs', f'{d["gpu_cpu_score_mismatches_of_64"]} / {d["useful_product_mismatches_of_256"]}'])
+    for f in GPU_ROWS:
+        d = load(f)
+        n, m = d["params"]["n"], d["min_of_samples"]
+        over.append(m["overhead_mine_vs_gemm"] * 100)
+        useful.append(m["overhead_useful_vs_gemm"] * 100)
+        rows.append([f'{n} (s = {d["params"]["s"]})', f'{m["gemm_ms"]:.1f} ms', f'{n ** 3 / (m["gemm_ms"] / 1e3) / 1e12:.2f}',
+                     pct(m["overhead_mine_vs_gemm"]), pct(m["overhead_incl_noise_vs_gemm"]), pct(m["overhead_useful_vs_gemm"]),
+                     f'{d["slices_per_s"] / 1e6:.2f} M', f'{d["verify_us"]["p50"]:.0f} µs',
+                     f'{d["gpu_cpu_score_mismatches_of_64"]} / {d["useful_product_mismatches_of_256"]}'])
     t = table(
-        f"<b>Table 2.</b> Metal miner on the M3 GPU, medians with configurations rotated between iterations. Overheads are relative to a plain "
-        f"float32 GEMM with the same tiling. The last column counts GPU/CPU score mismatches (of 64) and wrong A·B entries (of 256). {lab('m')}",
+        f"<b>Table 2.</b> Metal miner on the M3 GPU. Configurations are interleaved and rotated between iterations, and each figure is a ratio "
+        f"of minimum times, the run least disturbed by other work sharing the GPU. The useful product's noise correction runs inside the mining "
+        f"kernel. Overheads are relative to a plain float32 GEMM with the same tiling. The last column counts GPU/CPU score mismatches (of 64) "
+        f"and wrong A·B entries (of 256). n = 16384 is omitted: our reproduction ran it while other work shared the GPU. {lab('m')}",
         ["n", "Plain GEMM", "TMAC/s", "Tickets only", "+ noisy product", "Useful A·B", "Slices/s", "Verify p50", "Mismatches"],
         rows, {1, 2, 3, 4, 5, 6, 7, 8})
     return t, {"overhead_min": f"{min(over):.1f}", "overhead_max": f"{max(over):.1f}",
@@ -186,36 +199,111 @@ def deanon_table() -> str:
 def demand_table() -> str:
     d = load("attack_demand.json")
     rows = [[f'{r["coalition_gravity_share"]:.0%}', f'{r["routing_mc_fraction_to_coalition"]:.4f}', str(r["fake_jobs_settled"]), str(r["routed_back_to_coalition"]),
-             f'{r["attacker_net_per_fee_unit"]:+.3f}', f'{r["formula_return_per_fee_unit"]:+.3f}', f'{r["max_safe_bonus_over_fee"]:.2f}'] for r in d["rows"]]
+             f'{r["attacker_net_per_fee_unit"]:+.3f}', f'{r["formula_return_per_fee_unit"]:+.3f}', f'{r["max_safe_bonus_over_fee"]:.2f}',
+             f'{r["self_route_with_withholding"]:.3f}', f'{r["max_safe_bonus_over_fee_with_withholding"]:.2f}'] for r in d["rows"]]
     r0 = d["rows"][0]
     return table(
         f"<b>Table 5.</b> Faked demand: fee {r0['fee']:g}, burn β = {r0['burn']:g}, bonus {r0['bonus']}. Routing column: Monte Carlo of the real routing "
-        f"function (200k draws). Net per unit of fee: measured in full-node runs against Proposition 5. {lab('s')}",
-        ["Coalition gravity", "Routed to coalition", "Fake jobs settled", "Routed back", "Net / fee (runs)", "Formula", "Largest safe B/F"],
-        rows, {1, 2, 3, 4, 5, 6})
+        f"function (200k draws). Net per unit of fee: measured in full-node runs against Proposition 5 {lab('s')}. The last two columns allow "
+        f"the coalition to withhold the blocks it leads at the end of a routing window (Proposition 5′) {lab('d')}.",
+        ["Coalition gravity", "Routed to coalition", "Fake jobs settled", "Routed back", "Net / fee (runs)", "Formula", "Largest safe B/F",
+         "Self-route, withholding", "Largest safe B/F, withholding"],
+        rows, {1, 2, 3, 4, 5, 6, 7, 8})
 
 
 def handoff_table() -> str:
     d = load("bench_handoff.json")
-    rows = [[str(r["committee"]), f'{r["handoff_bytes"]:,.0f} B', f'{r["verify_ms"]:.2f} ms', f'{r["mb_per_year_every_orbit"]:.2f}',
-             f'{r["mb_per_year_skip_daily"]:.2f}', f'{r["mb_per_year_skip_weekly"]:.2f}'] for r in d["rows"]]
+    rows = [[str(r["committee"]), str(r["absent"]), f'{r["handoff_bytes"]:,.0f} B', f'{r["verify_ms"]:.2f} ms', f'{r["mb_per_year_every_orbit"]:.2f}',
+             f'{r["previous_format_bytes"]:,} B', f'{r["previous_mb_per_year_every_orbit"]:.2f}', f'{r["mb_per_year_skip_daily"]:.2f}']
+            for r in d["rows"] if r["absent"] <= max(1, r["committee"] // 100)]
     return table(
-        f"<b>Table 6.</b> Light-client handoffs with real BLS aggregates and explicit committee lists. Sizes and verify times {lab('m')}; "
-        f"MB per year at one-hour orbits {lab('d')}. The target was about 3 MB a year {lab('t')}.",
-        ["Committee", "Handoff", "Verify", "MB/yr, every orbit", "MB/yr, skip daily", "MB/yr, skip weekly"], rows, {1, 2, 3, 4, 5})
+        f"<b>Table 6.</b> Light-client handoffs with real BLS aggregates: committee digests, with each member that did not sign listed with "
+        f"its Merkle path. Sizes and verify times {lab('m')}; MB per year at one-hour orbits {lab('d')}; the format this replaces, which "
+        f"carried the whole committee, is computed with the same encoder. The target was about 3 MB a year {lab('t')}.",
+        ["Committee", "Absent", "Handoff", "Verify", "MB/yr, every orbit", "Previous handoff", "Previous MB/yr", "MB/yr, skip daily"],
+        rows, {1, 2, 3, 4, 5, 6, 7})
+
+
+def ab_values() -> dict:
+    d = load("ab_vote_check.json")
+    old, new = d["old_summary"], d["new_summary"]
+    return {
+        "ab.cpu_before": f'{old["core_share_mean"]:.2f}',
+        "ab.cpu_after": f'{new["core_share_mean"]:.2f}',
+        "ab.p99_before": f'{old["finality_p99_mean"]:.0f}',
+        "ab.p99_after": f'{new["finality_p99_mean"]:.0f}',
+    }
+
+
+def telescoped_values() -> tuple[dict, str]:
+    vals, rows = {}, []
+    for n in (4096, 8192):
+        d = load(f"m0_telescoped_n{n}.json")
+        t = d["telescoped"]
+        pct = lambda x: f"{100 * (x - 1):.1f}"
+        vals.update({
+            f"tele.gap{n}": pct(t["ratios_median"]["vs_known_product_miner"]),
+            f"tele.floor{n}": pct(t["floor_vs_known_product_miner"]),
+            f"tele.today{n}": pct(t["ratios_median"]["today_useful_vs_pure"]),
+            f"tele.bound{n}": pct(t["ratios_kernel_only_median"]["per_depth_vs_pure_mining"]),
+        })
+        rows.append([f"{n:,}", f'{d["min_of_samples"]["gemm_ms"]:.1f}', "+" + vals[f"tele.today{n}"] + "%", "+" + vals[f"tele.gap{n}"] + "%",
+                     "+" + vals[f"tele.floor{n}"] + "%", "+" + vals[f"tele.bound{n}"] + "%"])
+    t = table(f"<b>Table 2b.</b> The usefulness gap per ticket on the M3 GPU (s = 288, medians of interleaved runs, product exact). "
+              f"The last column compares cost per unit of ticketed depth with pure mining, kernel only. {lab('m')}",
+              ["n", "Best GEMM (ms)", "Today: useful vs pure", "T: useful vs known-product miner", "Proven floor", "T, bound inputs"],
+              rows, {1, 2, 3, 4, 5})
+    return vals, t
+
+
+def liveness_values() -> dict:
+    d = load("ab_liveness.json")
+    short = min(r["duration_ms"] for r in d["rows"])
+    pick = lambda attack, net, ms: [r for r in d["rows"] if r["attack"] == attack and (net in r["network_adversary"]) and r["duration_ms"] == ms and r["share"] < 0.34]
+    pct = lambda rows, side, key="liveness_vs_baseline": ", ".join(f'{r[side][key]:.0%}' for r in rows[:-1]) + f' and {rows[-1][side][key]:.0%}'
+    span = lambda xs: f"{min(xs)}" if min(xs) == max(xs) else f"{min(xs)}–{max(xs)}"
+    eq, si, part = pick("equivocate", "none", short), pick("silent", "none", short), pick("equivocate", "delays", short)
+    long_ms = max(r["duration_ms"] for r in d["rows"])
+    si_long = pick("silent", "none", long_ms)
+    return {
+        "live.eq_before": pct(eq, "old"), "live.eq_after": pct(eq, "new"),
+        "live.si_before": pct(si, "old"), "live.si_after": pct(si, "new"),
+        "live.si_long": pct(si_long, "new", "second_half_vs_baseline"), "live.long_s": f"{long_ms // 1000}",
+        "live.part_before": span([r["old"]["honest_min_height"] for r in part]),
+        "live.part_after": span([r["new"]["honest_min_height"] for r in part]),
+    }
+
+
+def handoff_values() -> dict:
+    rows = load("bench_handoff.json")["rows"]
+    full = [r for r in rows if r["absent"] == 0]
+    one = {r["committee"]: r for r in rows if r["absent"] == 1}
+    big = max(r["committee"] for r in full)
+    per_absent = [(one[r["committee"]]["handoff_bytes"] - r["handoff_bytes"]) for r in full if r["committee"] in one]
+    return {
+        "handoff.full_bytes": f'{min(r["handoff_bytes"] for r in full):.0f}',
+        "handoff.full_bytes_max": f'{max(r["handoff_bytes"] for r in full):.0f}',
+        "handoff.full_mb": f'{max(r["mb_per_year_every_orbit"] for r in full):.2f}',
+        "handoff.max_committee": f"{big:,}",
+        "handoff.absent_min": f"{min(per_absent):.0f}",
+        "handoff.absent_max": f"{max(per_absent):.0f}",
+        "handoff.prev150_mb": f'{next(r["previous_mb_per_year_every_orbit"] for r in full if r["committee"] == 150):.2f}',
+        "handoff.one150_mb": f'{one[150]["mb_per_year_every_orbit"]:.2f}',
+    }
 
 
 STUBS = [
     ("BLS signatures, aggregation, VRF lottery (blst)", "real"),
     ("Pedersen line commitments, openings, double-vote unmasking (Ristretto)", "real"),
-    ("Slice-ticket mining (CPU in the devnet, Metal GPU in M0) and verification", "real"),
+    ("Slice-ticket mining on the Metal GPU (devnet and M0) and verification", "real"),
     ("Gravity vesting; slashing on consensus and juror double votes", "real"),
-    ("Beacon-routed jobs, fee burn, job-to-ticket commitment binding", "real"),
-    ("Light client: handoffs, finality, inclusion, historical ticket sampling", "real"),
+    ("Orbit beacon from every block's VRF; committees frozen before their beacon", "real; the last leaders of an orbit can withhold blocks (one bit each)"),
+    ("Jobs routed on the checkpoint beat by later block VRFs, fee burn, job-to-ticket binding", "real"),
+    ("Light client: committee digests, handoffs, finality, inclusion, historical ticket sampling", "real"),
     ("Seal zero-knowledge proof", "<b>stub</b>: a trusted attester checks the witness and signs; its key is shared in the devnet"),
-    ("Orbit beacon", "<b>stub</b>: hash chain over finalized blocks, biasable by one leader; production needs a threshold signature"),
-    ("Inference replay check (inputs are real activations)", "<b>stub</b>: inputs are public, regenerated from a seed"),
-    ("Threshold keys, DKG, SNARK-compressed handoffs", "not implemented"),
+    ("Verified matrix jobs: row commitment, VRF challenge, Freivalds sketch, audit rows, fraud proofs, bond", "real; users read the product from the server (delivery is not modelled)"),
+    ("Input provenance (inputs are real activations)", "<b>stub</b>: inputs are public, regenerated from a seed"),
+    ("Threshold beacon, DKG, SNARK-compressed handoffs", "not implemented"),
     ("Delegation, validator caps, inactivity leak, persistence, state sync, contracts", "not implemented"),
     ("Jury vote transport", "direct broadcast; no relays or mixnet"),
 ]
@@ -239,7 +327,8 @@ def finality_section() -> tuple[str, list[dict], dict]:
         rows.append([f'Simulator, {r["validators"]} validators, {r["latency"]}', lab("s"), str(f["p50"]), str(f["p90"]), str(f["p99"]), str(rep["notarize_ms"]["p50"]),
                      str(rep["tx_latency_ms"]["p50"]), str(rep["dark_finality_ms"]["p50"]), str(rep["safety_violations"]), "—"])
         if "regions" in r["latency"]:
-            fig.append({"label": f'sim · {r["validators"]} nodes', "p50": f["p50"], "p99": f["p99"]})
+            loss = f' · {r["drop_rate"]:.0%} loss' if r.get("drop_rate") else ""
+            fig.append({"label": f'sim · {r["validators"]} nodes{loss}', "p50": f["p50"], "p99": f["p99"]})
     t = table("<b>Table 8a.</b> Finality and related latencies in ms (proposal → finalized at every node, every block). "
               "The last two columns are cross-node disagreements (devnet) or safety violations (simulator), and routed jobs settled.",
               ["Setup", "Kind", "p50", "p90", "p99", "Notarize p50", "Tx p50", "Dark p50", "Disagree / viol.", "Jobs"], rows, {2, 3, 4, 5, 6, 7, 8, 9})
@@ -249,15 +338,24 @@ def finality_section() -> tuple[str, list[dict], dict]:
 
 def consensus_section() -> tuple[str, list[dict]]:
     d = load("attack_consensus.json")
+    short = d["setup"]["duration_ms"]
     rows, fig = [], []
     for r in d["rows"]:
+        attack = r.get("attack", "equivocate")
         net = "none" if r["network_adversary"] == "none" else "2 s cross-half delay"
-        rows.append([f'{r["attacker_gravity_share"]:.0%}', net, str(r["safety_violations"]), f'{r["attackers_slashed"]} of 2', str(r["honest_slashed"]),
-                     f'{r["honest_min_height"]} / {r["honest_baseline_height"]} ({r["liveness_vs_baseline"]:.0%})'])
-        fig.append({"share": r["attacker_gravity_share"], "partition": net != "none", "live": r["liveness_vs_baseline"], "violations": r["safety_violations"]})
-    t = table(f"<b>Table 8b.</b> Equivocating coalitions (2 attacker and 8 honest validators, 60 s, five regions). {lab('s')}",
-              ["Attacker gravity", "Network control", "Safety violations", "Attackers slashed", "Honest slashed", "Honest height vs baseline"],
-              rows, {2, 3, 4, 5})
+        window = f'{r.get("duration_ms", short) // 1000} s'
+        rows.append([attack, f'{r["attacker_gravity_share"]:.0%}', net, window, str(r["safety_violations"]),
+                     f'{r["attackers_slashed"]} of 2', str(r["honest_slashed"]),
+                     f'{r["honest_min_height"]} / {r["honest_baseline_height"]} ({r["liveness_vs_baseline"]:.0%})',
+                     f'{r["second_half_vs_baseline"]:.0%}'])
+        if r.get("duration_ms", short) == short:
+            series = "partition" if net != "none" else attack
+            fig.append({"share": r["attacker_gravity_share"], "series": series, "live": r["liveness_vs_baseline"], "violations": r["safety_violations"]})
+    t = table(f"<b>Table 8b.</b> Equivocating and silent coalitions (2 attacker and 8 honest validators, five regions). "
+              f"The last column is the second half of the run against the baseline's second half, once leader reputation has reacted. {lab('s')}",
+              ["Attack", "Attacker gravity", "Network control", "Run", "Safety violations", "Attackers slashed", "Honest slashed",
+               "Honest height vs baseline", "Second half"],
+              rows, {4, 5, 6, 7, 8})
     return t, fig
 
 
@@ -266,9 +364,11 @@ def main() -> None:
     gpu_table, gpu_vals = m0_gpu_rows()
     fin_table, fin_fig, dev = finality_section()
     cons_table, cons_fig = consensus_section()
+    tele_vals, tele_table = telescoped_values()
     attacks4 = load("m0_attacks_n4096.json")["attacks"]
     final = next(a for a in attacks4 if a.get("layout", "").startswith("PermPath"))
     bench = {c["params"]: c for c in load("bench_verify.json")["cases"]}
+    quiet = load("m0_gpu_n4096.json")
     c, u, x = rental_optimum()
     s_day = 320_000 * 0.20 * 24
     tests = (RES / "tests.txt").read_text().strip() if (RES / "tests.txt").exists() else "the test suite"
@@ -276,11 +376,12 @@ def main() -> None:
         "meta.date": "October 24, 2026",
         "meta.commit": (RES / "COMMIT").read_text().strip() if (RES / "COMMIT").exists() else "unknown",
         "meta.tests": tests,
-        "bench.verify_design_p50": f'{bench["design"]["verify_us"]["p50"]:.0f}',
-        "bench.verify_design_p99": f'{bench["design"]["verify_us"]["p99"]:.0f}',
-        "bench.verify_design_bytes": f'{bench["design"]["ticket_bytes"]:,}',
-        "bench.verify_devnet_p50": f'{bench["devnet"]["verify_us"]["p50"]:.0f}',
-        "bench.verify_devnet_bytes": f'{bench["devnet"]["ticket_bytes"]:,}',
+        # The quiet-machine measurement (the M0 run at n = 4096); bench_verify.json in this
+        # run was taken under heavy load, where old and new code both measured about 2x.
+        "bench.verify_design_p50": f'{quiet["verify_us"]["p50"]:.0f}',
+        "bench.verify_design_p99": f'{quiet["verify_us"]["p99"]:.0f}',
+        "bench.verify_design_bytes": f'{quiet["ticket_bytes"]["max"]:,}',
+        "bench.verify_loaded_p50": f'{bench["design"]["verify_us"]["p50"]:.0f}',
         "m0.overhead_min": gpu_vals["overhead_min"],
         "m0.overhead_max": gpu_vals["overhead_max"],
         "m0.useful_min": gpu_vals["useful_min"],
@@ -299,10 +400,15 @@ def main() -> None:
         "table:jury_sim": jury_sim_table(),
         "table:deanon": deanon_table(),
         "table:demand": demand_table(),
+        **ab_values(),
+        **liveness_values(),
+        **tele_vals,
         "table:handoff": handoff_table(),
+        **handoff_values(),
         "table:stubs": stub_table(),
         "table:finality": fin_table,
         "table:consensus": cons_table,
+        "table:telescoped": tele_table,
         "json:data": json.dumps({"finality": fin_fig, "consensus": cons_fig}),
     }
     out = re.sub(r"\{\{([^}]+)\}\}", lambda m: values[m.group(1)], tpl)

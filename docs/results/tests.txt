@@ -1,1 +1,1 @@
-27 tests (13 slice-ticket core, 3 BLS and line crypto, 2 Metal miner, 3 jury, 4 adversarial scenarios, 1 end-to-end, 1 light client)
+53 tests (14 slice-ticket core, 3 Construction T reference, 3 BLS and line crypto, 4 Metal miner, 3 jury, 1 Freivalds, 7 adversarial scenarios, 1 end-to-end, 1 light client, 2 beacon, 4 ledger timing and leader benches, 5 vote checking and liveness, 5 verified jobs)

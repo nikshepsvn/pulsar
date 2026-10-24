@@ -88,8 +88,9 @@ def gpu_values() -> dict[str, str]:
 
 
 def bench_values() -> dict[str, str]:
-    bench = {c["params"]: c for c in load("bench_verify.json")["cases"]}
-    ms = bench["design"]["verify_us"]["p50"] / 1000
+    # Quiet-machine measurement (the M0 run at n = 4096); bench_verify.json in the last run was
+    # taken under heavy load.
+    ms = load("m0_gpu_n4096.json")["verify_us"]["p50"] / 1000
     attacks = load("m0_attacks_n4096.json")["attacks"]
     final = next(a for a in attacks if a.get("layout", "").startswith("PermPath"))
     cheapest = f'{final["mac_ratio_attack_over_honest"]:.3f}'
@@ -103,7 +104,7 @@ def bench_values() -> dict[str, str]:
 
 def attack_values() -> dict[str, str]:
     cons = load("attack_consensus.json")["rows"]
-    first = next(r for r in cons if r["attacker_gravity_share"] == 0.15 and r["network_adversary"] == "none")
+    first = next(r for r in cons if r.get("attack", "equivocate") == "equivocate" and r["attacker_gravity_share"] == 0.15 and r["network_adversary"] == "none")
     found = re.search(r"burned: (\d+)", first["evidence_events"][0])
     if found is None:
         raise SystemExit("attack_consensus.json: no slash amount in the 15% run's evidence")
@@ -113,7 +114,9 @@ def attack_values() -> dict[str, str]:
     losses = [-100 * r["attacker_net_per_fee_unit"] for r in demand]
     deanon = [r for r in load("attack_deanon.json")["rows"] if r["stem_hops"] > 0]
     ten = [100 * r["exposed_after_10_votes"] for r in deanon]
+    third = next(r for r in cons if r.get("attack") == "equivocate" and r["attacker_gravity_share"] == 0.33 and r["network_adversary"] == "none")
     return {
+        "live.eq33": f'{100 * third["liveness_vs_baseline"]:.0f}',
         "attack.slash_burned": f"{int(burned):,}",
         "attack.fake_certified": str(fake),
         "attack.demand_loss_min": f"{min(losses):.0f}",
@@ -124,13 +127,18 @@ def attack_values() -> dict[str, str]:
 
 
 def handoff_values() -> dict[str, str]:
-    rows = {r["committee"]: r for r in load("bench_handoff.json")["rows"]}
+    rows = load("bench_handoff.json")["rows"]
+    full = [r for r in rows if r["absent"] == 0]
+    one = {r["committee"]: r for r in rows if r["absent"] == 1}
+    per_absent = [one[r["committee"]]["handoff_bytes"] - r["handoff_bytes"] for r in full if r["committee"] in one]
     return {
-        "handoff.b7": f'{rows[7]["handoff_bytes"]:.0f}',
-        "handoff.mb7": f'{rows[7]["mb_per_year_every_orbit"]:.1f}',
-        "handoff.mb7d": f'{rows[7]["mb_per_year_skip_daily"]:.2f}',
-        "handoff.mb150": f'{rows[150]["mb_per_year_every_orbit"]:.0f}',
-        "handoff.mb50d": f'{rows[50]["mb_per_year_skip_daily"]:.1f}',
+        "handoff.full": f'{min(r["handoff_bytes"] for r in full):.0f}',
+        "handoff.full_mb": f'{max(r["mb_per_year_every_orbit"] for r in full):.2f}',
+        "handoff.max_committee": f'{max(r["committee"] for r in full):,}',
+        "handoff.absent_min": f"{min(per_absent):.0f}",
+        "handoff.absent_max": f"{max(per_absent):.0f}",
+        "handoff.one150_mb": f'{one[150]["mb_per_year_every_orbit"]:.1f}',
+        "handoff.prev150_mb": f'{next(r["previous_mb_per_year_every_orbit"] for r in full if r["committee"] == 150):.0f}',
     }
 
 

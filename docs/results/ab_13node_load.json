@@ -1,0 +1,89 @@
+{
+  "study": "13-node devnet, interleaved A/B: c94184c (before this session's liveness, job and ticket changes) vs HEAD (bf7b000), CPU miner, 60 s, three rounds",
+  "old": "c94184c",
+  "new": "bf7b000",
+  "kind": "measured",
+  "other_processes_cpu_percent_mean": 412.45360824742266,
+  "old_summary": {
+    "core_share_mean": 0.3810769230769231,
+    "finality_p99_mean": 1552.6666666666667
+  },
+  "new_summary": {
+    "core_share_mean": 0.3562820512820513,
+    "finality_p99_mean": 1154.6666666666667
+  },
+  "rows": [
+    {
+      "run": "old_1",
+      "state_machine_core_share_mean": 0.4106923076923077,
+      "finality_ms": {
+        "count": 2853,
+        "max": 1458,
+        "p50": 313,
+        "p90": 558,
+        "p99": 997
+      },
+      "height_disagreements": 0
+    },
+    {
+      "run": "old_2",
+      "state_machine_core_share_mean": 0.25946153846153847,
+      "finality_ms": {
+        "count": 3755,
+        "max": 1286,
+        "p50": 268,
+        "p90": 351,
+        "p99": 813
+      },
+      "height_disagreements": 0
+    },
+    {
+      "run": "old_3",
+      "state_machine_core_share_mean": 0.47307692307692306,
+      "finality_ms": {
+        "count": 2383,
+        "max": 4546,
+        "p50": 314,
+        "p90": 540,
+        "p99": 2848
+      },
+      "height_disagreements": 0
+    },
+    {
+      "run": "new_1",
+      "state_machine_core_share_mean": 0.2630769230769231,
+      "finality_ms": {
+        "count": 3809,
+        "max": 1503,
+        "p50": 264,
+        "p90": 347,
+        "p99": 586
+      },
+      "height_disagreements": 0
+    },
+    {
+      "run": "new_2",
+      "state_machine_core_share_mean": 0.3811538461538462,
+      "finality_ms": {
+        "count": 3042,
+        "max": 2701,
+        "p50": 292,
+        "p90": 475,
+        "p99": 1009
+      },
+      "height_disagreements": 0
+    },
+    {
+      "run": "new_3",
+      "state_machine_core_share_mean": 0.4246153846153846,
+      "finality_ms": {
+        "count": 2789,
+        "max": 4812,
+        "p50": 297,
+        "p90": 482,
+        "p99": 1869
+      },
+      "height_disagreements": 0
+    }
+  ]
+}
