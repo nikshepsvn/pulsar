@@ -22,5 +22,7 @@ log "attacks consensus"; nice -n 10 ./target/release/pulsar-attacks consensus --
 log "attacks jury";      nice -n 10 ./target/release/pulsar-attacks jury --duration-ms 60000 --out-dir $R > /dev/null
 log "attacks deanon";    nice -n 10 ./target/release/pulsar-attacks deanon --out-dir $R > /dev/null
 log "attacks demand";    nice -n 10 ./target/release/pulsar-attacks demand --duration-ms 120000 --out-dir $R > /dev/null
+# Last, because a minute of full GPU load heats this fanless machine for whatever follows.
+log "M0 GPU n=16384"; nice -n 10 ./target/release/m0_gpu --n 16384 --iters 4 --verify 300 --out $R/m0_gpu_n16384.json > /dev/null
 git rev-parse --short HEAD > $R/COMMIT
 log "done"
