@@ -27,6 +27,11 @@ pub struct Ticket {
     pub i: u32,
     pub j: u32,
     pub l: u32,
+    /// The slice's fold, as the miner computed it. The ticket hash is checked on this claim
+    /// first, and verification then requires the product to fold to exactly it: a miner who
+    /// skipped the multiply would have to guess 64 bits, instead of letting validators run the
+    /// lottery on unworked candidates.
+    pub fold: (u32, u32),
     pub a_block: Vec<i8>,
     pub b_block: Vec<i8>,
     pub a_path: Vec<Hash32>,
@@ -50,6 +55,7 @@ pub enum VerifyError {
     BadOpeningA,
     BadOpeningB,
     AboveTarget(u64),
+    WrongFold,
 }
 
 impl Ticket {
@@ -65,13 +71,14 @@ impl Ticket {
         )
     }
 
-    /// Wire encoding: four hashes, three indices, two blocks, two paths with length bytes.
+    /// Wire encoding: four hashes, three indices, the two fold lanes, two blocks, two paths
+    /// with length bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.encoded_len());
         for h in [&self.beacon, &self.miner, &self.root_a, &self.root_b] {
             out.extend_from_slice(h);
         }
-        for v in [self.i, self.j, self.l] {
+        for v in [self.i, self.j, self.l, self.fold.0, self.fold.1] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.extend_from_slice(as_bytes(&self.a_block));
@@ -84,7 +91,7 @@ impl Ticket {
     }
 
     pub fn encoded_len(&self) -> usize {
-        4 * 32 + 12 + self.a_block.len() + self.b_block.len() + 2 + 32 * (self.a_path.len() + self.b_path.len())
+        4 * 32 + 20 + self.a_block.len() + self.b_block.len() + 2 + 32 * (self.a_path.len() + self.b_path.len())
     }
 
     pub fn from_bytes(bytes: &[u8], p: &SliceParams) -> Option<Self> {
@@ -104,6 +111,7 @@ impl Ticket {
         let root_b = h(take(32)?);
         let u = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
         let (i, j, l) = (u(take(4)?), u(take(4)?), u(take(4)?));
+        let fold = (u(take(4)?), u(take(4)?));
         let to_i8 = |b: &[u8]| b.iter().map(|&x| x as i8).collect::<Vec<i8>>();
         let a_block = to_i8(take(p.t * p.r)?);
         let b_block = to_i8(take(p.r * p.t)?);
@@ -117,7 +125,7 @@ impl Ticket {
         if !cur.is_empty() {
             return None; // trailing bytes: reject so one ticket has one encoding
         }
-        Some(Self { beacon, miner, root_a, root_b, i, j, l, a_block, b_block, a_path, b_path })
+        Some(Self { beacon, miner, root_a, root_b, i, j, l, fold, a_block, b_block, a_path, b_path })
     }
 }
 
@@ -133,6 +141,13 @@ pub fn verify(t: &Ticket, p: &SliceParams, target: u64) -> Result<u64, VerifyErr
     if i >= p.row_blocks() || j >= p.row_blocks() || l >= p.chunks() {
         return Err(VerifyError::IndexOutOfRange);
     }
+    // The lottery is decided by the claimed fold, before any work: a losing claim costs a
+    // verifier one hash.
+    let seed = t.seed();
+    let s = score(&ticket_hash(&seed, t.i, t.j, t.l, t.fold));
+    if s >= target {
+        return Err(VerifyError::AboveTarget(s));
+    }
     let leaves = p.row_blocks() * p.chunks();
     if !verify_path_exact(&t.root_a, &leaf_hash(as_bytes(&t.a_block)), a_leaf_index(p, i, l), &t.a_path, leaves) {
         return Err(VerifyError::BadOpeningA);
@@ -140,16 +155,12 @@ pub fn verify(t: &Ticket, p: &SliceParams, target: u64) -> Result<u64, VerifyErr
     if !verify_path_exact(&t.root_b, &leaf_hash(as_bytes(&t.b_block)), b_leaf_index(p, l, j), &t.b_path, leaves) {
         return Err(VerifyError::BadOpeningB);
     }
-    let seed = t.seed();
     let ap = a_prime_block(&t.a_block, &seed, p, i, l);
     let bp = b_prime_block(&t.b_block, &seed, p, l, j);
-    let entries = slice_product(&ap, &bp, p.t, p.r);
-    let s = score(&ticket_hash(&seed, t.i, t.j, t.l, fold(&entries)));
-    if s < target {
-        Ok(s)
-    } else {
-        Err(VerifyError::AboveTarget(s))
+    if fold(&slice_product(&ap, &bp, p.t, p.r)) != t.fold {
+        return Err(VerifyError::WrongFold);
     }
+    Ok(s)
 }
 
 /// Everything a miner holds for one multiply job.
@@ -182,6 +193,9 @@ impl MinerJob {
     pub fn ticket(&self, i: u32, j: u32, l: u32) -> Ticket {
         let p = &self.params;
         let (iu, ju, lu) = (i as usize, j as usize, l as usize);
+        let (a_blk, b_blk) = (a_block(&self.a, p, iu, lu), b_block(&self.b, p, lu, ju));
+        let ap = a_prime_block(&a_blk, &self.seed, p, iu, lu);
+        let bp = b_prime_block(&b_blk, &self.seed, p, lu, ju);
         Ticket {
             beacon: self.beacon,
             miner: self.miner,
@@ -190,8 +204,9 @@ impl MinerJob {
             i,
             j,
             l,
-            a_block: a_block(&self.a, p, iu, lu),
-            b_block: b_block(&self.b, p, lu, ju),
+            fold: fold(&slice_product(&ap, &bp, p.t, p.r)),
+            a_block: a_blk,
+            b_block: b_blk,
             a_path: self.tree_a.path(a_leaf_index(p, iu, lu)),
             b_path: self.tree_b.path(b_leaf_index(p, lu, ju)),
         }
@@ -219,6 +234,22 @@ mod tests {
         let back = Ticket::from_bytes(&bytes, &job.params).unwrap();
         assert_eq!(back, t);
         assert_eq!(verify(&back, &job.params, u64::MAX), Ok(s));
+    }
+
+    #[test]
+    fn a_ticket_must_carry_the_fold_of_its_product() {
+        // A miner that skips the multiply has to claim a fold. Grinding one whose hash wins
+        // costs a few hashes, but the product won't fold to it.
+        let job = small_job();
+        let honest = job.ticket(2, 3, 1);
+        let target = u64::MAX / 16;
+        let claim = |wins: bool| (0u32..).map(|k| (k, 7)).find(|f| (score(&ticket_hash(&honest.seed(), 2, 3, 1, *f)) < target) == wins).unwrap();
+        let forged = Ticket { fold: claim(true), ..honest.clone() };
+        assert_ne!(forged.fold, honest.fold);
+        assert_eq!(verify(&forged, &job.params, target), Err(VerifyError::WrongFold));
+        // A losing claim is turned away by one hash, before any multiplying.
+        let losing = Ticket { fold: claim(false), ..honest };
+        assert!(matches!(verify(&losing, &job.params, target), Err(VerifyError::AboveTarget(_))));
     }
 
     #[test]

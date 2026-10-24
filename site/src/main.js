@@ -1,7 +1,7 @@
 // Page behaviour: the hero's pulse replay, the live ticket verifier, the stage slider and the
 // entrance motion. Every number shown comes from the data block that site/build.py fills from
 // docs/results, or is measured live on the visitor's device.
-import { DESIGN, verifyTicket, hexToBytes, bytesToHex, parseTicket, encodeTicket } from './verify.js';
+import { DESIGN, verifyTicket, hexToBytes, bytesToHex, parseTicket, encodeTicket, hashParts, ticketHash, score } from './verify.js';
 
 const data = JSON.parse(document.getElementById('pulsar-data').textContent);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -69,7 +69,8 @@ const startBeam = (canvas, replay) => {
 
 const REASONS = {
   valid: ['Valid ticket', 'It opens against the miner’s commitments and its slice hashes under the target, so it wins a lottery draw.'],
-  'above-target': ['Rejected: wrong product', 'The openings check out, but the noise now comes from a different seed, so the product, its fold and its hash all change. The hash misses the target.'],
+  'above-target': ['Rejected before any work', 'The ticket claims the fold of its product, and the hash of that claim now misses the target: the slice, epoch or miner changed, so the claim is for a draw it did not win. One hash, no multiplying.'],
+  'wrong-fold': ['Rejected: work not done', 'The claimed fold wins the draw, but the product does not fold to it. A miner that skips the multiply would have to guess 64 bits.'],
   'opening-a': ['Rejected: A block', 'This block of A does not match the miner’s Merkle commitment at that position.'],
   'opening-b': ['Rejected: B block', 'This block of B does not match the miner’s Merkle commitment at that position.'],
   'input-range': ['Rejected: input range', 'Inputs must be 7-bit numbers, from −64 to 63, so the noisy matrices fit in 8 bits.'],
@@ -143,6 +144,8 @@ const readForm = (form, base) => {
   tk.j = Math.max(0, int('j', tk.j)) >>> 0;
   tk.l = Math.max(0, int('l', tk.l)) >>> 0;
   tk.aBlock[0] = Math.max(-128, Math.min(127, int('a0', tk.aBlock[0])));
+  const claimed = form.elements.fold.value.split(',').map((x) => Number.parseInt(x, 10) >>> 0);
+  if (claimed.length === 2 && claimed.every(Number.isFinite)) tk.fold = claimed;
   return encodeTicket(tk);
 };
 
@@ -153,9 +156,21 @@ const fillForm = (form, tk) => {
   form.elements.j.value = tk.j;
   form.elements.l.value = tk.l;
   form.elements.a0.value = tk.aBlock[0];
+  form.elements.fold.value = tk.fold.join(',');
 };
 
 const flipHex = (hex) => (hex[0] === 'f' ? '0' : 'f') + hex.slice(1);
+
+// What a miner that skipped the multiply could do: grind a claimed fold until its hash wins.
+const winningFakeFold = (tk) => {
+  const target = BigInt(data.ticket.target);
+  const seed = sliceSeed(tk);
+  for (let k = 1; ; k += 1) {
+    const fold = [(tk.fold[0] + k) >>> 0, tk.fold[1]];
+    if (score(ticketHash(seed, tk.i, tk.j, tk.l, fold)) < target) return fold;
+  }
+};
+const sliceSeed = (tk) => hashParts('pulsar v0 slice seed', [tk.beacon, tk.miner, tk.rootA, tk.rootB]);
 
 const EXAMPLES = {
   real: (tk) => tk,
@@ -163,6 +178,7 @@ const EXAMPLES = {
   chunk: (tk) => ({ ...tk, l: (tk.l + 1) % 16 }),
   epoch: (tk) => ({ ...tk, beacon: hexToBytes(flipHex(bytesToHex(tk.beacon))) }),
   steal: (tk) => ({ ...tk, miner: hexToBytes(flipHex(bytesToHex(tk.miner))) }),
+  skip: (tk) => ({ ...tk, fold: winningFakeFold(tk) }),
 };
 
 const startVerifier = () => {

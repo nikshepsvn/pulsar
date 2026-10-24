@@ -587,28 +587,34 @@ impl Ledger {
         Ok(vec![])
     }
 
-    fn ticket(&mut self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> LedgerEvent {
-        let reject = |reason: &str| LedgerEvent::TicketRejected { miner, reason: reason.into() };
-        let Some(val) = self.validators.get(miner as usize) else { return reject("unknown miner") };
+    /// Everything that makes a ticket acceptable in `orbit`, without changing state. Nodes
+    /// run it before admitting a ticket to their mempool, so unworked candidates are neither
+    /// relayed nor included (they would make validators run the lottery for the sender).
+    pub fn check_ticket(&self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> Result<Hash, String> {
+        let val = self.validators.get(miner as usize).ok_or("unknown miner")?;
         if val.slashed {
-            return reject("miner slashed");
+            return Err("miner slashed".into());
         }
-        let Some(t) = Ticket::from_bytes(bytes, &self.params.slice) else { return reject("malformed") };
+        let t = Ticket::from_bytes(bytes, &self.params.slice).ok_or("malformed")?;
         if t.miner != val.miner_id {
-            return reject("ticket seed bound to another miner");
+            return Err("ticket seed bound to another miner".into());
         }
         // Tickets may use this orbit's beacon or the previous one (in-flight at the boundary).
-        let Some(beacon_orbit) = [orbit, orbit.saturating_sub(1)].into_iter().find(|o| self.beacons.get(o) == Some(&t.beacon)) else {
-            return reject("stale or unknown beacon");
-        };
+        let beacon_orbit = [orbit, orbit.saturating_sub(1)].into_iter().find(|o| self.beacons.get(o) == Some(&t.beacon)).ok_or("stale or unknown beacon")?;
         let id = t.id();
         if self.seen_tickets.contains(&id) {
-            return reject("duplicate");
+            return Err("duplicate".into());
         }
         let target = self.targets.get(&beacon_orbit).copied().unwrap_or(self.params.initial_target);
-        if let Err(e) = verify(&t, &self.params.slice, target) {
-            return reject(&format!("{e:?}"));
-        }
+        verify(&t, &self.params.slice, target).map_err(|e| format!("{e:?}"))?;
+        Ok(id)
+    }
+
+    fn ticket(&mut self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> LedgerEvent {
+        let id = match self.check_ticket(miner, bytes, orbit) {
+            Ok(id) => id,
+            Err(reason) => return LedgerEvent::TicketRejected { miner, reason },
+        };
         self.seen_tickets.insert(id);
         self.tickets_in_orbit.entry(orbit).or_default().push(id);
         self.ticket_bytes.insert(id, bytes.to_vec());

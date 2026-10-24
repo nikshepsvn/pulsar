@@ -328,7 +328,7 @@ details[open] .chev { transform: rotate(180deg); }
 </section>
 
 <section class="intro" aria-label="Two clocks">
-  <div class="pin"><div><p class="statement">Arecibo, 1974: a pulsar is found keeping two clocks, a 59 ms spin and a 7.75-hour orbit. Pulsar keeps both.</p><p class="pin-note">Blocks ride the fast clock. GPU work rides the slow one: an hour of mining decides who votes in the hour after next.</p></div></div>
+  <div class="pin"><div><p class="statement">Arecibo, 1974: a pulsar is found keeping two clocks, a 59 ms spin and a 7.75-hour orbit. Pulsar keeps both.</p><p class="pin-note">Blocks ride the fast clock. GPU work rides the slow one: an hour of mining decides who votes three hours later.</p></div></div>
   <div class="passes">
     <figure class="pass p1"><div class="frame"><img src="img/arecibo-radiotelescopio-sju-06-2019-7472.jpg" alt="The Arecibo radio telescope's dish in the Puerto Rican forest, with its receiver platform hanging on cables above it" loading="lazy" width="1600" height="1066"></div><figcaption>Arecibo Observatory, Puerto Rico, 2019. The first binary pulsar, PSR B1913+16, was found here in 1974.</figcaption></figure>
     <figure class="pass p2"><div class="frame"><img src="img/pioneer-plaque-pulsar-map.jpg" alt="Engraved lines radiating from the Sun to fourteen pulsars, each line marked with that pulsar's period in binary" loading="lazy" width="1060" height="1400" style="object-position: 50% 45%"></div><figcaption>The pulsar map on the Pioneer 10 plaque, 1972: the Sun's position given by the periods of fourteen pulsars, written in binary.</figcaption></figure>
@@ -341,7 +341,7 @@ details[open] .chev { transform: rotate(180deg); }
 <section class="check" id="check" aria-labelledby="check-head">
   <div class="field dark" data-reveal>
     <form id="ticket-form" class="ticket rise" data-ui autocomplete="off" spellcheck="false">
-      <p>A ticket for the slice at row block <input name="i" type="number" min="0" aria-label="Row block" value="{{ticket.i}}">, column block <input name="j" type="number" min="0" aria-label="Column block" value="{{ticket.j}}"> and chunk <input name="l" type="number" min="0" aria-label="Chunk" value="{{ticket.l}}"> of a 4096 × 4096 multiply, mined by <input name="miner" class="hex" aria-label="Miner key, 64 hex digits" value=""> in the epoch whose beacon is <input name="beacon" class="hex" aria-label="Epoch beacon, 64 hex digits" value="">. Its A block opens with the number <input name="a0" type="number" class="wide" aria-label="First input number of the A block" value="">, then 32,767 more inputs and two Merkle paths: {{ticket.bytes}} bytes in all.</p>
+      <p>A ticket for the slice at row block <input name="i" type="number" min="0" aria-label="Row block" value="{{ticket.i}}">, column block <input name="j" type="number" min="0" aria-label="Column block" value="{{ticket.j}}"> and chunk <input name="l" type="number" min="0" aria-label="Chunk" value="{{ticket.l}}"> of a 4096 × 4096 multiply, mined by <input name="miner" class="hex" aria-label="Miner key, 64 hex digits" value=""> in the epoch whose beacon is <input name="beacon" class="hex" aria-label="Epoch beacon, 64 hex digits" value="">. Its A block opens with the number <input name="a0" type="number" class="wide" aria-label="First input number of the A block" value="">, then 32,767 more inputs and two Merkle paths, and it claims the fold <input name="fold" class="hex" aria-label="Claimed fold, two 32-bit numbers" value="">: {{ticket.bytes}} bytes in all.</p>
     </form>
     <div class="examples rise">
       <p>Try a forgery:</p>
@@ -349,6 +349,7 @@ details[open] .chev { transform: rotate(180deg); }
       <button type="button" data-example="chunk" aria-pressed="false">Claim the next chunk</button>
       <button type="button" data-example="epoch" aria-pressed="false">Replay it next epoch</button>
       <button type="button" data-example="steal" aria-pressed="false">Steal it as another miner</button>
+      <button type="button" data-example="skip" aria-pressed="false">Skip the multiply</button>
       <button type="button" data-example="real" aria-pressed="true">Put the real ticket back</button>
     </div>
   </div>
@@ -390,7 +391,7 @@ details[open] .chev { transform: rotate(180deg); }
           <dt>Winners at 1 in 4,096</dt><dd>{{ticket.winners}}</dd>
           <dt>Plain multiply, Apple M3 GPU</dt><dd>{{gpu.gemm_ms}} ms</dd>
           <dt>Extra time to mine tickets</dt><dd>+{{gpu.mine_pct}}%</dd>
-          <dt>Extra to also return A·B, noise removed</dt><dd>+{{gpu.useful_pct}}%</dd>
+          <dt>Extra to also return A·B, noise removed in the same pass</dt><dd>+{{gpu.useful_pct}}%</dd>
         </dl>
       </div>
       <div class="frag" data-frag data-ui>
@@ -438,7 +439,7 @@ details[open] .chev { transform: rotate(180deg); }
 
 <section class="fields" aria-label="What the design does">
   <div class="feat f1" data-reveal>
-    <p class="why-p rise">Voting power, which Pulsar calls gravity, comes only from winning tickets, and it drains away as it vests into ordinary balance. Money can buy GPUs but not a backlog of past work, and a double vote burns what is left.<span class="kind">Slashed in every attack run that finalized blocks: 2 of 2 equivocators, no honest validator.</span></p>
+    <p class="why-p rise">Voting power, which Pulsar calls gravity, comes only from winning tickets, and it drains away as it vests into ordinary balance. Money can buy GPUs but not a backlog of past work, and a double vote burns what is left.<span class="kind">Slashed in every equivocation run that finalized blocks: 2 of 2 equivocators, no honest validator.</span></p>
     <h2 class="phrase rise">Earned, never bought</h2>
   </div>
   <div class="feat f2 mirror" data-reveal>
@@ -446,11 +447,11 @@ details[open] .chev { transform: rotate(180deg); }
     <h2 class="phrase rise">A jury nobody can find</h2>
   </div>
   <div class="feat f3" data-reveal>
-    <p class="why-p rise">Paid jobs go to servers chosen by a beacon nobody knows yet, in proportion to gravity, and a tenth of every fee is burned. Paying yourself mostly pays strangers.<span class="kind">Coalitions of 15–33% that faked demand lost {{attack.demand_loss_min}}–{{attack.demand_loss_max}}% of what they spent.</span></p>
+    <p class="why-p rise">Paid jobs go to a server a few seconds later, picked in proportion to gravity by randomness from blocks that come after the job, and a tenth of every fee is burned. Paying yourself mostly pays strangers. A server is paid only after its result survives a random check: one wrong row, posted by anyone, costs it its bond and its voting power.<span class="kind">Coalitions of 15–33% that faked demand lost {{attack.demand_loss_min}}–{{attack.demand_loss_max}}% of what they spent.</span></p>
     <h2 class="phrase rise">Fake demand loses money</h2>
   </div>
   <div class="feat f4 mirror" data-reveal>
-    <p class="why-p rise">A light client follows one signed committee handoff per hour and spot-checks the GPU work by verifying a ticket, the same check you just ran.<span class="kind">{{handoff.b7}} bytes a handoff with seven validators: {{handoff.mb7}} MB a year at every hour, {{handoff.mb7d}} MB skipping daily.</span></p>
+    <p class="why-p rise">A light client follows one signed committee handoff per hour and spot-checks the GPU work by verifying a ticket, the same check you just ran.<span class="kind">{{handoff.full}} bytes a handoff when the whole committee signs, from 4 to {{handoff.max_committee}} validators: {{handoff.full_mb}} MB a year.</span></p>
     <h2 class="phrase rise">A phone can follow it</h2>
   </div>
 </section>
@@ -463,6 +464,7 @@ details[open] .chev { transform: rotate(180deg); }
     <div class="row rise"><span class="w">1</span><span class="d">.{{m0.cheapest_frac}}</span><p class="cap">× honest work, the cheapest attack we found on the final design <em>measured</em></p></div>
     <div class="row rise"><span class="w">{{gpu.mine_whole}}</span><span class="d">.{{gpu.mine_frac}}</span><p class="cap">% extra GPU time to mine during a 4096² multiply <em>measured</em></p></div>
     <div class="row rise"><span class="w">0</span><span class="d"></span><p class="cap">safety violations with up to a third of gravity attacking <em>simulated</em></p></div>
+    <div class="row rise"><span class="w">{{live.eq33}}</span><span class="d"></span><p class="cap">% of the honest block rate kept with a third of gravity equivocating <em>simulated</em></p></div>
   </div>
 </section>
 
@@ -472,7 +474,7 @@ details[open] .chev { transform: rotate(180deg); }
     <details><summary>Is the GPU work really hard to fake?<span class="chev" aria-hidden="true"></span></summary>
       <p class="a">Not proven. We attacked it with linear sketches, low-rank and sparse structure, precomputation and reseeding. Earlier layouts broke: a linear fold fell to 0.0007× the honest work, and narrow noise to 0.25×. The final layout held at {{m0.cheapest}}×, but there is no reduction to a hardness assumption.</p></details>
     <details><summary>What is stubbed in the prototype?<span class="chev" aria-hidden="true"></span></summary>
-      <p class="a">The jury seal’s zero-knowledge proof is a trusted attester. The epoch beacon is a hash chain a leader could bias. The check that a job’s input came from a real forward pass is missing. There is no DKG, so handoffs carry full committee lists.</p></details>
+      <p class="a">The jury seal’s zero-knowledge proof is a trusted attester. There is no threshold beacon, so the last leaders before a random draw can withhold their blocks for another roll. Results are checked, but nothing checks that a job’s input came from a real forward pass, and users read results straight from the server.</p></details>
     <details><summary>Is there a token, a testnet or a mainnet?<span class="chev" aria-hidden="true"></span></summary>
       <p class="a">No. Pulsar is a research prototype that runs on one laptop. There is nothing to buy, stake or join.</p></details>
     <details><summary>Are the jurors anonymous on the network?<span class="chev" aria-hidden="true"></span></summary>
@@ -480,7 +482,7 @@ details[open] .chev { transform: rotate(180deg); }
     <details><summary>Does 0.2 s finality survive a real network?<span class="chev" aria-hidden="true"></span></summary>
       <p class="a">Untested. Every devnet ran on one machine with emulated delays of about half typical inter-region round trips. With 13 nodes the median was {{dev13.fin_p50}} ms but the 99th percentile reached {{dev13.fin_p99}} ms, mostly from 13 processes sharing 8 cores.</p></details>
     <details><summary>Does the light client fit 3 MB a year?<span class="chev" aria-hidden="true"></span></summary>
-      <p class="a">Only with help. Handoffs carry the committee list, so following every hour costs {{handoff.mb7}} MB a year with 7 validators and {{handoff.mb150}} MB with 150. Skipping daily brings 50 validators to {{handoff.mb50d}} MB. A threshold key would fix it; we did not build one.</p></details>
+      <p class="a">When the committee signs in full, yes: a handoff is {{handoff.full}} bytes at any size we tried, {{handoff.full_mb}} MB a year. Each validator missing from a handoff adds {{handoff.absent_min}}–{{handoff.absent_max}} bytes, so one missing out of 150 costs {{handoff.one150_mb}} MB a year, against {{handoff.prev150_mb}} MB when handoffs carried the whole list.</p></details>
   </div>
 </section>
 

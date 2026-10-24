@@ -98,3 +98,24 @@ fn a_server_that_returns_a_wrong_product_is_caught_and_slashed() {
     assert!(r.jobs_settled > 0, "honest servers are still paid");
     assert_eq!(r.safety_violations, 0);
 }
+
+#[test]
+fn an_unworked_ticket_is_neither_kept_nor_relayed() {
+    use pulsar_core::slice::{score, ticket_hash};
+    use pulsar_core::ticket::MinerJob;
+    use pulsar_node::node::{Node, Out};
+    use pulsar_node::params::{devnet_genesis, identity, ChainParams};
+    use pulsar_node::types::{Msg, Tx};
+
+    let g = devnet_genesis(ChainParams::devnet(), 4, 0, |_| 10_000);
+    let mut node = Node::new(0, &g, Behavior::Honest);
+    node.start(0);
+    // Validator 1 commits to all-zero inputs and claims a winning fold it never computed.
+    let p = g.params.slice;
+    let job = MinerJob::new(p, node.ledger.beacon(0).unwrap(), identity(1).miner_id, vec![0; p.n * p.n], vec![0; p.n * p.n]);
+    let mut t = job.ticket(0, 0, 0);
+    let target = node.ledger.targets[&0];
+    t.fold = (0u32..).map(|k| (k, 1)).find(|f| score(&ticket_hash(&t.seed(), 0, 0, 0, *f)) < target).unwrap();
+    let outs = node.submit_tx(10, Tx::Ticket { miner: 1, bytes: t.to_bytes() });
+    assert!(!outs.iter().any(|o| matches!(o, Out::Broadcast(Msg::Tx(_)))), "an unworked ticket must not be relayed");
+}

@@ -129,18 +129,19 @@ export const parseTicket = (bytes, p) => {
   const u32 = () => new DataView(take(4).buffer).getUint32(0, true);
   const [beacon, miner, rootA, rootB] = [take(32), take(32), take(32), take(32)];
   const [i, j, l] = [u32(), u32(), u32()];
+  const fold = [u32(), u32()];
   const aBlock = new Int8Array(take(p.t * p.r).buffer);
   const bBlock = new Int8Array(take(p.r * p.t).buffer);
   const path = () => Array.from({ length: take(1)[0] }, () => take(32));
   const [aPath, bPath] = [path(), path()];
   if (at !== bytes.length) throw new Error('trailing bytes after the ticket');
-  return { beacon, miner, rootA, rootB, i, j, l, aBlock, bBlock, aPath, bPath };
+  return { beacon, miner, rootA, rootB, i, j, l, fold, aBlock, bBlock, aPath, bPath };
 };
 
 export const encodeTicket = (tk) => {
   const paths = [tk.aPath, tk.bPath].flatMap((ps) => [Uint8Array.of(ps.length), ...ps]);
   const blocks = [new Uint8Array(tk.aBlock.buffer), new Uint8Array(tk.bBlock.buffer)];
-  return concat([tk.beacon, tk.miner, tk.rootA, tk.rootB, u32le(tk.i), u32le(tk.j), u32le(tk.l), ...blocks, ...paths]);
+  return concat([tk.beacon, tk.miner, tk.rootA, tk.rootB, u32le(tk.i), u32le(tk.j), u32le(tk.l), u32le(tk.fold[0]), u32le(tk.fold[1]), ...blocks, ...paths]);
 };
 
 const now = () => performance.now();
@@ -168,6 +169,12 @@ export const verifyTicket = (bytes, p, target) => {
   const chunks = p.n / p.r;
   if (!step('Inputs are 7-bit numbers', () => inRange(tk.aBlock) && inRange(tk.bBlock))) return result('input-range', { tk });
   if (!step('Slice lies inside the job', () => tk.i < rowBlocks && tk.j < rowBlocks && tk.l < chunks)) return result('index', { tk });
+  // The claimed fold decides the lottery before any work, as on a node.
+  const seed = step('Derive the noise seed', () => hashParts('pulsar v0 slice seed', [tk.beacon, tk.miner, tk.rootA, tk.rootB]));
+  const hash = step('Claimed fold hashes under the target', () => ticketHash(seed, tk.i, tk.j, tk.l, tk.fold));
+  const s = score(hash);
+  steps[steps.length - 1].ok = s < target;
+  if (s >= target) return result('above-target', { tk, seed, hash, score: s });
   const leaves = rowBlocks * chunks;
   const aOk = step('A block matches its commitment', () =>
     verifyPathExact(tk.rootA, leafHash(new Uint8Array(tk.aBlock.buffer)), tk.i * chunks + tk.l, tk.aPath, leaves));
@@ -175,15 +182,12 @@ export const verifyTicket = (bytes, p, target) => {
   const bOk = step('B block matches its commitment', () =>
     verifyPathExact(tk.rootB, leafHash(new Uint8Array(tk.bBlock.buffer)), tk.l * rowBlocks + tk.j, tk.bPath, leaves));
   if (!bOk) return result('opening-b', { tk });
-  const seed = step('Derive the noise seed', () => hashParts('pulsar v0 slice seed', [tk.beacon, tk.miner, tk.rootA, tk.rootB]));
   const ap = step('Regenerate noise for A', () => aPrimeBlock(tk.aBlock, seed, p, tk.i, tk.l));
   const bp = step('Regenerate noise for B', () => bPrimeBlock(tk.bBlock, seed, p, tk.l, tk.j));
   const entries = step('Multiply 64 × 256 × 64', () => sliceProduct(ap, bp, p.t, p.r));
   const folded = step('Fold 4,096 entries', () => fold(entries));
-  const hash = step('Hash and compare to target', () => ticketHash(seed, tk.i, tk.j, tk.l, folded));
-  const s = score(hash);
-  steps[steps.length - 1].ok = s < target;
-  return result(s < target ? 'valid' : 'above-target', { tk, seed, entries, folded, hash, score: s });
+  const same = step('Fold matches the claim', () => folded[0] === tk.fold[0] && folded[1] === tk.fold[1]);
+  return result(same ? 'valid' : 'wrong-fold', { tk, seed, entries, folded, hash, score: s });
 };
 
 export const hexToBytes = (hex) => Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));

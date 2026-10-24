@@ -304,8 +304,9 @@ impl Node {
         self.now_ms = now;
         self.submitted.insert(tx_hash(&tx), now);
         let mut out = Vec::new();
-        self.add_tx(tx.clone());
-        out.push(Out::Broadcast(Msg::Tx(tx)));
+        if self.add_tx(tx.clone()) {
+            out.push(Out::Broadcast(Msg::Tx(tx)));
+        }
         self.filter(out)
     }
 
@@ -323,7 +324,9 @@ impl Node {
                 Msg::Propose { block, sig } => self.on_propose(block, sig, out, &mut queue),
                 Msg::Vote(v) => self.on_vote(v, out, &mut queue),
                 Msg::Cert(c) => self.on_cert(c, out, &mut queue),
-                Msg::Tx(tx) => self.add_tx(tx),
+                Msg::Tx(tx) => {
+                    self.add_tx(tx);
+                }
                 Msg::Jury(j) => self.on_jury(j, out),
                 Msg::Handoff(h) => self.on_handoff(h),
                 Msg::BlockRequest { hash, from } => {
@@ -884,12 +887,25 @@ impl Node {
 
     // ---------------------------------------------------------------- mempool
 
-    fn add_tx(&mut self, tx: Tx) {
+    /// Keep a transaction for inclusion; false if it is known, final or an invalid ticket.
+    fn add_tx(&mut self, tx: Tx) -> bool {
         let h = tx_hash(&tx);
-        if self.final_txs.contains(&h) || !self.mempool_seen.insert(h) {
-            return;
+        if self.final_txs.contains(&h) || self.mempool_seen.contains(&h) {
+            return false;
         }
+        // A ticket is checked before it is kept or relayed: its claimed fold must win and the
+        // product must fold to it. Unchecked tickets would let a miner skip the multiply and
+        // have validators find its winners. A rejected ticket isn't marked seen, so one that
+        // failed only because this ledger lagged can arrive again.
+        if let Tx::Ticket { miner, bytes } = &tx {
+            let orbit = self.params.orbit_of(self.view.max(self.ledger.last_view));
+            if self.ledger.check_ticket(*miner, bytes, orbit).is_err() {
+                return false;
+            }
+        }
+        self.mempool_seen.insert(h);
         self.mempool.push_back(tx);
+        true
     }
 
     // ---------------------------------------------------------------- orbit duties
