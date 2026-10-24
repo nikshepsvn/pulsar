@@ -237,8 +237,8 @@ pub struct HandoffVote {
     pub sig: SigBytes,
 }
 
-pub fn handoff_digest(orbit: u64, committee_root: &Hash, ticket_root: &Hash) -> Hash {
-    hash_of("pulsar v0 handoff", &[&orbit.to_le_bytes(), committee_root, ticket_root])
+pub fn handoff_digest(orbit: u64, next: &CommitteeDigest, ticket_root: &Hash) -> Hash {
+    hash_of("pulsar v0 handoff", &[&orbit.to_le_bytes(), &next.hash(), ticket_root])
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,19 +249,60 @@ pub struct Member {
     pub weight: u64,
 }
 
-/// What a light client needs to move from committee(orbit) to committee(orbit+1).
+/// A committee as a light client holds it: constant size, whatever the committee's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitteeDigest {
+    /// Merkle root over the members, in committee order.
+    pub root: Hash,
+    /// Sum of every member's key.
+    #[serde(with = "BigArray")]
+    pub agg_pk: PkBytes,
+    pub total: u64,
+    pub size: u32,
+}
+
+impl CommitteeDigest {
+    pub fn hash(&self) -> Hash {
+        hash_of("pulsar v0 committee digest", &[&encode(self)])
+    }
+}
+
+pub fn member_leaf(m: &Member) -> Hash {
+    pulsar_core::merkle::leaf_hash(&encode(m))
+}
+
+pub fn committee_tree(members: &[Member]) -> pulsar_core::merkle::MerkleTree {
+    pulsar_core::merkle::MerkleTree::from_leaves(members.iter().map(member_leaf).collect())
+}
+
+pub fn committee_digest(members: &[Member]) -> CommitteeDigest {
+    let pks: Vec<PkBytes> = members.iter().map(|m| m.pk).collect();
+    CommitteeDigest {
+        root: committee_tree(members).root(),
+        agg_pk: pulsar_crypto::bls::aggregate_pks(&pks).unwrap_or([0; 48]),
+        total: members.iter().map(|m| m.weight).sum(),
+        size: members.len() as u32,
+    }
+}
+
+/// A member of the signing committee that did not sign, with its Merkle path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Absent {
+    pub index: u32,
+    pub member: Member,
+    pub path: Vec<Hash>,
+}
+
+/// What a light client needs to move from committee(orbit) to committee(orbit+1). Signers
+/// are everyone not listed as absent, so with full participation it has a fixed size.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffCert {
     pub orbit: u64,
-    pub next: Vec<Member>,
+    pub next: CommitteeDigest,
     pub ticket_root: Hash,
-    pub signers: Vec<u8>,
+    pub absent: Vec<Absent>,
     #[serde(with = "BigArray")]
     pub agg: SigBytes,
-}
-
-pub fn committee_root(members: &[Member]) -> Hash {
-    hash_of("pulsar v0 committee", &[&encode(&members.to_vec())])
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,7 +1,9 @@
 //! Light client ("starlight"): follows the chain by committee handoffs, never by work.
 //!
-//! - Present: each orbit, ≥ 2/3 of the current committee signs the next committee and the
-//!   previous orbit's ticket root. One aggregate BLS check per orbit.
+//! - Present: each orbit, ≥ 2/3 of the current committee signs the next committee's digest
+//!   (Merkle root of members, summed key, total weight) and the previous orbit's ticket
+//!   root. The client keeps only digests: one pairing check per orbit, and a handoff whose
+//!   whole committee signed has the same size at any committee size.
 //! - Skipping: a client that was offline accepts a later committee if signers holding
 //!   ≥ 1/3 of its *trusted* committee's weight signed it (Tendermint-style).
 //! - Past: sample slice tickets from history and check them in ~0.2 ms each, so forging
@@ -12,40 +14,72 @@ use crate::params::{ChainParams, Genesis};
 use crate::types::*;
 use pulsar_core::merkle::{leaf_hash, verify_path_exact, MerkleTree};
 use pulsar_core::ticket::{verify, Ticket};
-use pulsar_crypto::bls;
+use pulsar_crypto::bls::{self, PkBytes, SigBytes};
+use std::collections::{BTreeMap, HashSet};
 
 pub struct LightClient {
     pub params: ChainParams,
     /// The committee for `orbit` is trusted.
     pub orbit: u64,
-    pub committee: Vec<Member>,
+    pub committee: CommitteeDigest,
     /// Every committee this client has verified, by orbit (for checking older blocks).
-    pub history: std::collections::BTreeMap<u64, Vec<Member>>,
+    pub history: BTreeMap<u64, CommitteeDigest>,
+    /// Member lists fetched on demand for finality checks, each matched to its digest.
+    lists: BTreeMap<u64, Vec<Member>>,
     pub ticket_roots: Vec<(u64, Hash)>,
-    /// Keys allowed in any committee. Every key here has a proof of possession (genesis
-    /// keys in this MVP), which is what makes aggregate checks safe from rogue-key forgery.
-    pub registry: std::collections::HashSet<pulsar_crypto::bls::PkBytes>,
+    /// Keys with a proof of possession (genesis keys in this MVP). Skipping checks claimed
+    /// committee lists against it, which is what keeps aggregate checks safe from rogue keys.
+    pub registry: HashSet<PkBytes>,
     pub bytes: u64,
 }
 
-fn weight(members: &[Member]) -> u64 {
-    members.iter().map(|m| m.weight).sum()
-}
-
-fn signer_pks(members: &[Member], bits: &[u8]) -> Vec<pulsar_crypto::bls::PkBytes> {
-    members.iter().enumerate().filter(|(i, _)| bitmap_get(bits, *i)).map(|(_, m)| m.pk).collect()
+/// Check that `cert` is signed by ≥ 2/3 of the committee behind `digest`. Signers are all
+/// members not proven absent; their key is the committee key minus the absent keys, so
+/// this costs one pairing check and one Merkle path per absent member, nothing per signer.
+fn signed_by_two_thirds(digest: &CommitteeDigest, cert: &HandoffCert) -> Result<(), &'static str> {
+    let mut seen = HashSet::new();
+    let (mut absent_weight, mut absent_pks) = (0u64, Vec::new());
+    for a in &cert.absent {
+        if a.index >= digest.size || !seen.insert(a.index) {
+            return Err("bad absent list");
+        }
+        if !verify_path_exact(&digest.root, &member_leaf(&a.member), a.index as usize, &a.path, digest.size as usize) {
+            return Err("absent member is not in the committee");
+        }
+        absent_weight += a.member.weight;
+        absent_pks.push(a.member.pk);
+    }
+    if digest.total.saturating_sub(absent_weight) < digest.total * 2 / 3 + 1 {
+        return Err("handoff lacks 2/3 of the committee");
+    }
+    let signers = bls::subtract_pks(&digest.agg_pk, &absent_pks).ok_or("bad committee key")?;
+    if !bls::verify(&signers, &handoff_digest(cert.orbit, &cert.next, &cert.ticket_root), &cert.agg) {
+        return Err("bad handoff signature");
+    }
+    Ok(())
 }
 
 impl LightClient {
     pub fn from_genesis(g: &Genesis) -> Self {
-        let committee = Ledger::genesis(g).committee(1).expect("genesis committee").members.clone();
-        let history = std::collections::BTreeMap::from([(1, committee.clone())]);
-        let registry = g.validators.iter().map(|v| v.pk).collect();
-        Self { params: g.params.clone(), orbit: 1, committee, history, ticket_roots: Vec::new(), registry, bytes: 0 }
+        let members = Ledger::genesis(g).committee(1).expect("genesis committee").members.clone();
+        let committee = committee_digest(&members);
+        Self {
+            params: g.params.clone(),
+            orbit: 1,
+            committee,
+            history: BTreeMap::from([(1, committee)]),
+            lists: BTreeMap::from([(1, members)]),
+            ticket_roots: Vec::new(),
+            registry: g.validators.iter().map(|v| v.pk).collect(),
+            bytes: 0,
+        }
     }
 
-    fn registered(&self, members: &[Member]) -> bool {
-        members.iter().all(|m| self.registry.contains(&m.pk))
+    fn accept(&mut self, cert: &HandoffCert) {
+        self.ticket_roots.push((cert.orbit.saturating_sub(1), cert.ticket_root));
+        self.committee = cert.next;
+        self.orbit = cert.orbit + 1;
+        self.history.insert(self.orbit, self.committee);
     }
 
     /// Move from committee(orbit) to committee(orbit+1).
@@ -54,61 +88,60 @@ impl LightClient {
         if cert.orbit != self.orbit {
             return Err("handoff for a different orbit");
         }
-        if !self.registered(&cert.next) {
-            return Err("next committee has an unregistered key");
-        }
-        let signed: u64 = self.committee.iter().enumerate().filter(|(i, _)| bitmap_get(&cert.signers, *i)).map(|(_, m)| m.weight).sum();
-        if signed < weight(&self.committee) * 2 / 3 + 1 {
-            return Err("handoff lacks 2/3 of the committee");
-        }
-        let digest = handoff_digest(cert.orbit, &committee_root(&cert.next), &cert.ticket_root);
-        if !bls::verify_aggregate(&signer_pks(&self.committee, &cert.signers), &digest, &cert.agg) {
-            return Err("bad handoff signature");
-        }
-        self.ticket_roots.push((cert.orbit.saturating_sub(1), cert.ticket_root));
-        self.committee = cert.next.clone();
-        self.orbit += 1;
-        self.history.insert(self.orbit, self.committee.clone());
+        signed_by_two_thirds(&self.committee, cert)?;
+        self.accept(cert);
         Ok(())
     }
 
-    /// Jump to committee(b) given the (unverified) committee(b−1) list and handoff(b−1).
-    /// Safe if less than 1/3 of the *trusted* committee's weight is malicious.
-    pub fn skip(&mut self, claimed_prev: &[Member], cert: &HandoffCert) -> Result<(), &'static str> {
-        self.bytes += encode(cert).len() as u64 + encode(&claimed_prev.to_vec()).len() as u64;
+    /// Jump to committee(b+1) given handoff(b) and the (unverified) member list of
+    /// committee(b). Safe if less than 1/3 of the *trusted* committee's weight is
+    /// malicious: signers holding ≥ 1/3 of it must have signed. Needs both member lists,
+    /// so it costs O(committee) bytes, but only once per skip.
+    pub fn skip(&mut self, trusted: &[Member], claimed_prev: &[Member], cert: &HandoffCert) -> Result<(), &'static str> {
+        self.bytes += (encode(cert).len() + encode(&trusted.to_vec()).len() + encode(&claimed_prev.to_vec()).len()) as u64;
         if cert.orbit < self.orbit {
             return Err("handoff older than the trusted committee (no rollback)");
         }
+        if committee_digest(trusted) != self.committee {
+            return Err("trusted member list does not match the trusted committee");
+        }
         // Rogue-key defence: every key that goes into the aggregate must be registered.
-        if !self.registered(claimed_prev) || !self.registered(&cert.next) {
+        if !claimed_prev.iter().all(|m| self.registry.contains(&m.pk)) {
             return Err("committee list has an unregistered key");
         }
-        let digest = handoff_digest(cert.orbit, &committee_root(&cert.next), &cert.ticket_root);
-        let signers = signer_pks(claimed_prev, &cert.signers);
-        if !bls::verify_aggregate(&signers, &digest, &cert.agg) {
-            return Err("bad handoff signature");
-        }
-        let trusted_signed: u64 = self.committee.iter().filter(|m| signers.contains(&m.pk)).map(|m| m.weight).sum();
-        if trusted_signed < weight(&self.committee) / 3 + 1 {
+        signed_by_two_thirds(&committee_digest(claimed_prev), cert)?;
+        let absent: HashSet<u32> = cert.absent.iter().map(|a| a.index).collect();
+        let signers: HashSet<PkBytes> = claimed_prev.iter().enumerate().filter(|(i, _)| !absent.contains(&(*i as u32))).map(|(_, m)| m.pk).collect();
+        let trusted_signed: u64 = trusted.iter().filter(|m| signers.contains(&m.pk)).map(|m| m.weight).sum();
+        if trusted_signed < self.committee.total / 3 + 1 {
             return Err("too little of the trusted committee signed");
         }
-        self.ticket_roots.push((cert.orbit.saturating_sub(1), cert.ticket_root));
-        self.committee = cert.next.clone();
-        self.orbit = cert.orbit + 1;
-        self.history.insert(self.orbit, self.committee.clone());
+        self.accept(cert);
         Ok(())
     }
 
     /// A block header is final if ≥ 2/3 of the committee for its orbit signed Finalize.
-    pub fn verify_finality(&mut self, header: &Header, cert: &Cert) -> bool {
+    /// Finality certificates name signers by bitmap, so this needs the orbit's member list,
+    /// fetched once per orbit and matched to the verified digest.
+    pub fn verify_finality(&mut self, header: &Header, cert: &Cert, members: &[Member]) -> bool {
         self.bytes += (encode(header).len() + encode(cert).len()) as u64;
-        let Some(committee) = self.history.get(&self.params.orbit_of(header.view)) else { return false };
+        let orbit = self.params.orbit_of(header.view);
+        let Some(digest) = self.history.get(&orbit).copied() else { return false };
+        if !self.lists.contains_key(&orbit) {
+            self.bytes += encode(&members.to_vec()).len() as u64;
+            if committee_digest(members) != digest {
+                return false;
+            }
+            self.lists.insert(orbit, members.to_vec());
+        }
+        let committee = &self.lists[&orbit];
         let signed: u64 = committee.iter().enumerate().filter(|(i, _)| bitmap_get(&cert.signers, *i)).map(|(_, m)| m.weight).sum();
+        let pks: Vec<PkBytes> = committee.iter().enumerate().filter(|(i, _)| bitmap_get(&cert.signers, *i)).map(|(_, m)| m.pk).collect();
         cert.kind == VoteKind::Finalize
             && cert.block == header.hash()
             && cert.view == header.view
-            && signed > weight(committee) * 2 / 3
-            && bls::verify_aggregate(&signer_pks(committee, &cert.signers), &vote_message(cert.kind, cert.view, &cert.block), &cert.agg)
+            && signed > digest.total * 2 / 3
+            && bls::verify_aggregate(&pks, &vote_message(cert.kind, cert.view, &cert.block), &cert.agg)
     }
 
     /// A transaction is in a (verified) header if its Merkle path leads to the tx root.
@@ -124,6 +157,25 @@ impl LightClient {
         let Some(t) = Ticket::from_bytes(bytes, &self.params.slice) else { return false };
         verify_path_exact(root, &leaf_hash(&t.id()), index, path, count) && verify(&t, &self.params.slice, u64::MAX).is_ok()
     }
+}
+
+/// Server side: the handoff certificate for `orbit` from the votes collected so far, if
+/// they hold a quorum. Every member that hasn't signed is listed with its Merkle path.
+pub fn build_handoff(orbit: u64, cur: &[Member], next: CommitteeDigest, ticket_root: Hash, sigs: &BTreeMap<ValidatorId, SigBytes>) -> Option<HandoffCert> {
+    let total: u64 = cur.iter().map(|m| m.weight).sum();
+    let signed: u64 = cur.iter().filter(|m| sigs.contains_key(&m.id)).map(|m| m.weight).sum();
+    if signed < total * 2 / 3 + 1 {
+        return None;
+    }
+    let tree = committee_tree(cur);
+    let absent = cur
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !sigs.contains_key(&m.id))
+        .map(|(i, m)| Absent { index: i as u32, member: m.clone(), path: tree.path(i) })
+        .collect();
+    let agg = bls::aggregate(&sigs.values().copied().collect::<Vec<_>>())?;
+    Some(HandoffCert { orbit, next, ticket_root, absent, agg })
 }
 
 /// Merkle path for transaction `index` of a block (server side).

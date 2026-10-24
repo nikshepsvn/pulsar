@@ -6,12 +6,12 @@
 use pulsar_core::matrix::sample_matrix;
 use pulsar_core::ticket::{verify, MinerJob};
 use pulsar_core::{NoiseKind, SliceParams};
-use pulsar_crypto::bls;
-use pulsar_node::light::LightClient;
+use pulsar_node::light::{build_handoff, LightClient};
 use pulsar_node::params::{devnet_genesis, identity, ChainParams};
 use pulsar_node::sim::{Latency, Sim, SimConfig};
 use pulsar_node::types::*;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 fn arg<T: std::str::FromStr>(name: &str, default: T) -> T {
@@ -58,39 +58,42 @@ fn bench_verify() -> Value {
 
 fn bench_handoff() -> Value {
     const ORBITS_PER_YEAR: f64 = 365.25 * 24.0; // one-hour orbits
-    let rows: Vec<Value> = [4u16, 7, 16, 50, 100, 150]
-        .iter()
-        .map(|&n| {
-            let genesis = devnet_genesis(ChainParams::devnet(), n, 0, |_| 10_000);
-            let members: Vec<Member> = (0..n).map(|i| Member { id: i, pk: identity(i).key.pk, weight: 10_000 }).collect();
-            let digest = handoff_digest(1, &committee_root(&members), &[7u8; 32]);
-            let signers = (2 * n as usize) / 3 + 1;
-            let mut bits = vec![0u8; (n as usize).div_ceil(8)];
-            let sigs: Vec<[u8; 96]> = (0..signers)
-                .map(|i| {
-                    bitmap_set(&mut bits, i);
-                    identity(i as u16).key.sign(&digest)
-                })
-                .collect();
-            let cert = HandoffCert { orbit: 1, next: members.clone(), ticket_root: [7u8; 32], signers: bits, agg: bls::aggregate(&sigs).unwrap() };
+    let mut rows = Vec::new();
+    for &n in &[4u16, 7, 16, 50, 100, 150, 500, 1000] {
+        let genesis = devnet_genesis(ChainParams::devnet(), n, 0, |_| 10_000);
+        let members: Vec<Member> = genesis.validators.iter().map(|v| Member { id: v.id, pk: v.pk, weight: v.gravity }).collect();
+        let next = committee_digest(&members);
+        let digest = handoff_digest(1, &next, &[7u8; 32]);
+        let sigs: Vec<[u8; 96]> = (0..n).map(|i| identity(i).key.sign(&digest)).collect();
+        // The format this replaces carried the whole next committee and a signer bitmap.
+        let list_bytes = encode(&members).len();
+        let previous_bytes = 8 + list_bytes + 32 + 8 + (n as usize).div_ceil(8) + 96;
+        let absent_counts: Vec<usize> = [0usize, 1, (n as usize).div_ceil(100), (n as usize * 5).div_ceil(100)].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        for absent in absent_counts {
+            let signed: BTreeMap<u16, [u8; 96]> = (0..n - absent as u16).map(|i| (i, sigs[i as usize])).collect();
+            let Some(cert) = build_handoff(1, &members, next, [7u8; 32], &signed) else { continue };
             let mut lc = LightClient::from_genesis(&genesis);
             let t0 = Instant::now();
             let ok = lc.follow(&cert).is_ok();
             let verify_ms = t0.elapsed().as_secs_f64() * 1e3;
-            let cert_bytes = encode(&cert).len() as f64;
-            let list_bytes = encode(&members).len() as f64;
-            json!({
+            let bytes = encode(&cert).len() as f64;
+            // Skipping sends the trusted and the claimed member lists as well.
+            let skip_bytes = bytes + 2.0 * list_bytes as f64;
+            rows.push(json!({
                 "committee": n,
+                "absent": absent,
                 "verified": ok,
                 "verify_ms": verify_ms,
-                "handoff_bytes": cert_bytes,
-                "mb_per_year_every_orbit": cert_bytes * ORBITS_PER_YEAR / 1e6,
-                "mb_per_year_skip_daily": (cert_bytes + list_bytes) * 365.25 / 1e6,
-                "mb_per_year_skip_weekly": (cert_bytes + list_bytes) * 52.18 / 1e6,
-            })
-        })
-        .collect();
-    json!({ "bench": "light-client handoffs (real BLS aggregates, explicit committee lists)", "orbit": "1 hour", "rows": rows })
+                "handoff_bytes": bytes,
+                "previous_format_bytes": previous_bytes,
+                "mb_per_year_every_orbit": bytes * ORBITS_PER_YEAR / 1e6,
+                "previous_mb_per_year_every_orbit": previous_bytes as f64 * ORBITS_PER_YEAR / 1e6,
+                "mb_per_year_skip_daily": skip_bytes * 365.25 / 1e6,
+                "mb_per_year_skip_weekly": skip_bytes * 52.18 / 1e6,
+            }));
+        }
+    }
+    json!({ "bench": "light-client handoffs (real BLS aggregates; committee digests, absent members with Merkle paths)", "orbit": "1 hour", "rows": rows })
 }
 
 fn bench_sim() -> Value {

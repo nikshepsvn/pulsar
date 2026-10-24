@@ -135,7 +135,7 @@ pub struct Node {
     pub jury_tally: HashMap<(u64, Hash), u32>,
     pub dark_final: BTreeMap<u64, Hash>,
     next_checkpoint: u64,
-    handoff_votes: HashMap<u64, BTreeMap<ValidatorId, HandoffVote>>,
+    handoff_votes: HashMap<u64, BTreeMap<ValidatorId, [u8; 96]>>,
     pub handoff_certs: BTreeMap<u64, HandoffCert>,
     served_jobs: HashSet<Hash>,
     pub metrics: Metrics,
@@ -827,7 +827,7 @@ impl Node {
             return;
         }
         let ticket_root = self.ledger.ticket_roots.get(&orbit.saturating_sub(1)).copied().unwrap_or([0; 32]);
-        let digest = handoff_digest(orbit, &committee_root(&next.members), &ticket_root);
+        let digest = handoff_digest(orbit, &committee_digest(&next.members), &ticket_root);
         let vote = HandoffVote { orbit, digest, voter: self.id, sig: self.ident.key.sign(&digest) };
         out.push(Out::Broadcast(Msg::Handoff(vote.clone())));
         self.on_handoff(vote);
@@ -840,23 +840,20 @@ impl Node {
         }
         let (Some(cur), Some(next)) = (self.ledger.committee(h.orbit).cloned(), self.ledger.committee(h.orbit + 1).cloned()) else { return };
         let ticket_root = self.ledger.ticket_roots.get(&h.orbit.saturating_sub(1)).copied().unwrap_or([0; 32]);
-        if h.digest != handoff_digest(h.orbit, &committee_root(&next.members), &ticket_root) || self.handoff_certs.contains_key(&h.orbit) {
+        let Some(idx) = cur.index_of(h.voter) else { return };
+        if self.handoff_votes.get(&h.orbit).map(|v| v.contains_key(&h.voter)).unwrap_or(false) {
             return;
         }
-        let Some(idx) = cur.index_of(h.voter) else { return };
-        if !bls::verify(&cur.members[idx].pk, &h.digest, &h.sig) {
+        let next_digest = committee_digest(&next.members);
+        if h.digest != handoff_digest(h.orbit, &next_digest, &ticket_root) || !bls::verify(&cur.members[idx].pk, &h.digest, &h.sig) {
             return;
         }
         let votes = self.handoff_votes.entry(h.orbit).or_default();
-        votes.insert(h.voter, h.clone());
-        let weight: u64 = votes.keys().map(|v| cur.weight_of(*v)).sum();
-        if weight >= cur.quorum() {
-            let mut bits = vec![0u8; cur.members.len().div_ceil(8)];
-            votes.keys().for_each(|v| bitmap_set(&mut bits, cur.index_of(*v).unwrap()));
-            let sigs: Vec<[u8; 96]> = votes.values().map(|v| v.sig).collect();
-            if let Some(agg) = bls::aggregate(&sigs) {
-                self.handoff_certs.insert(h.orbit, HandoffCert { orbit: h.orbit, next: next.members.clone(), ticket_root, signers: bits, agg });
-            }
+        votes.insert(h.voter, h.sig);
+        // Rebuilt as late signatures arrive, not frozen at the first quorum: every member
+        // left out costs light clients a Merkle path, so the full certificate is the small one.
+        if let Some(cert) = crate::light::build_handoff(h.orbit, &cur.members, next_digest, ticket_root, votes) {
+            self.handoff_certs.insert(h.orbit, cert);
         }
     }
 

@@ -84,6 +84,8 @@ pub struct LightSnapshot {
     pub finals: Vec<(Block, Cert)>,
     /// Tickets per closed orbit (orbit, ticket bytes in order) for sampling.
     pub tickets: Vec<(u64, Vec<Vec<u8>>)>,
+    /// Member lists by orbit, for clients checking finality certificates.
+    pub committees: Vec<(u64, Vec<Member>)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +93,7 @@ pub enum LightReq {
     Handoffs,
     Finals,
     Tickets(u64),
+    Committee(u64),
 }
 
 enum Input {
@@ -193,6 +196,7 @@ fn spawn_light_server(port: u16, snap: Arc<Mutex<LightSnapshot>>) {
                             Some(LightReq::Handoffs) => encode(&data.handoffs),
                             Some(LightReq::Finals) => encode(&data.finals),
                             Some(LightReq::Tickets(o)) => encode(&data.tickets.iter().find(|(x, _)| *x == o).map(|(_, t)| t.clone()).unwrap_or_default()),
+                            Some(LightReq::Committee(o)) => encode(&data.committees.iter().find(|(x, _)| *x == o).map(|(_, m)| m.clone()).unwrap_or_default()),
                             None => break,
                         }
                     };
@@ -255,6 +259,7 @@ fn refresh_snapshot(node: &Node, snap: &Arc<Mutex<LightSnapshot>>) {
         .filter(|(o, _)| node.ledger.ticket_roots.contains_key(o))
         .map(|(o, ids)| (*o, ids.iter().filter_map(|i| node.ledger.ticket_bytes.get(i).cloned()).collect()))
         .collect();
+    s.committees = node.ledger.committees.iter().map(|(o, c)| (*o, c.members.clone())).collect();
 }
 
 /// Run one devnet node until `duration_ms` after `start_at_ms`; returns its metrics.

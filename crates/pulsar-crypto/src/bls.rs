@@ -3,7 +3,7 @@
 //! Used for consensus votes, aggregate certificates, committee handoffs, and as a VRF:
 //! BLS signatures are unique for a key and message, so H(sig) is a verifiable random value.
 
-use blst::min_pk::{AggregateSignature, PublicKey, SecretKey, Signature};
+use blst::min_pk::{AggregatePublicKey, AggregateSignature, PublicKey, SecretKey, Signature};
 use blst::BLST_ERROR;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -90,6 +90,46 @@ pub fn aggregate(sigs: &[SigBytes]) -> Option<SigBytes> {
     AggregateSignature::aggregate(&refs, false).ok().map(|a| a.to_signature().compress())
 }
 
+/// Sum of public keys: a committee's aggregate key, which a light client keeps instead of
+/// the committee's member list.
+pub fn aggregate_pks(pks: &[PkBytes]) -> Option<PkBytes> {
+    let parsed: Vec<PublicKey> = pks.iter().map(pk).collect::<Option<_>>()?;
+    let refs: Vec<&PublicKey> = parsed.iter().collect();
+    AggregatePublicKey::aggregate(&refs, false).ok().map(|a| a.to_public_key().compress())
+}
+
+/// `total − Σ parts` in G1: the signers' key, from a committee's aggregate key and the keys
+/// of the members that did not sign. The result is subgroup-checked when it is used.
+pub fn subtract_pks(total: &PkBytes, parts: &[PkBytes]) -> Option<PkBytes> {
+    use blst::{blst_p1, blst_p1_add_or_double, blst_p1_affine, blst_p1_cneg, blst_p1_compress, blst_p1_from_affine, blst_p1_uncompress};
+    let point = |b: &PkBytes| -> Option<blst_p1> {
+        let mut a = blst_p1_affine::default();
+        let mut p = blst_p1::default();
+        // SAFETY: `b` is 48 bytes, the compressed G1 size; outputs are owned locals.
+        unsafe {
+            if blst_p1_uncompress(&mut a, b.as_ptr()) != BLST_ERROR::BLST_SUCCESS {
+                return None;
+            }
+            blst_p1_from_affine(&mut p, &a);
+        }
+        Some(p)
+    };
+    let mut acc = point(total)?;
+    for part in parts {
+        let mut neg = point(part)?;
+        let prev = acc;
+        // SAFETY: all pointers are to initialised owned points; no aliasing between in and out.
+        unsafe {
+            blst_p1_cneg(&mut neg, true);
+            blst_p1_add_or_double(&mut acc, &prev, &neg);
+        }
+    }
+    let mut out = [0u8; 48];
+    // SAFETY: `out` has room for a compressed G1 point.
+    unsafe { blst_p1_compress(out.as_mut_ptr(), &acc) };
+    Some(out)
+}
+
 /// All `pks` signed the same `msg`; `agg` is their aggregate.
 pub fn verify_aggregate(pks: &[PkBytes], msg: &[u8], agg: &SigBytes) -> bool {
     let parsed: Option<Vec<PublicKey>> = pks.iter().map(pk).collect();
@@ -117,6 +157,9 @@ mod tests {
         let pks: Vec<PkBytes> = keys.iter().map(|k| k.pk).collect();
         assert!(verify_aggregate(&pks, msg, &agg));
         assert!(!verify_aggregate(&pks[..4], msg, &agg));
+        let all = aggregate_pks(&pks).unwrap();
+        assert!(verify(&subtract_pks(&all, &[pks[4]]).unwrap(), msg, &aggregate(&sigs[..4]).unwrap()), "committee key minus the absent key verifies the signers");
+        assert!(!verify(&subtract_pks(&all, &[pks[3]]).unwrap(), msg, &aggregate(&sigs[..4]).unwrap()));
         let (out, proof) = keys[2].vrf(b"jury 3");
         assert_eq!(verify_vrf(&keys[2].pk, b"jury 3", &proof), Some(out));
         assert_eq!(keys[2].vrf(b"jury 3").0, out, "VRF output is unique per key and message");
