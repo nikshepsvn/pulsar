@@ -91,15 +91,18 @@ def gpu_values() -> dict[str, str]:
 
 
 def bench_values() -> dict[str, str]:
-    # Quiet-machine measurement (the M0 run at n = 4096); bench_verify.json in the last run was
-    # taken under heavy load.
-    ms = load("m0_gpu_n4096.json")["verify_us"]["p50"] / 1000
+    # bench_verify.json, design size: the demo is a job ticket; the stats row is a mined one.
+    design = {c["kind"]: c for c in load("bench_verify.json")["cases"] if c["params"] == "design"}
+    ms = design["committed"]["verify_us"]["p50"] / 1000
+    mined_ms = design["fallback"]["verify_us"]["p50"] / 1000
     attacks = load("m0_attacks_n4096.json")["attacks"]
     final = next(a for a in attacks if a.get("layout", "").startswith("PermPath"))
     cheapest = f'{final["mac_ratio_attack_over_honest"]:.3f}'
     return {
         "bench.verify_ms": f"{ms:.2f}",
-        "bench.verify_frac": f"{ms:.2f}".split(".")[1],
+        "bench.mined_whole": f"{mined_ms:.2f}".split(".")[0],
+        "bench.mined_frac": f"{mined_ms:.2f}".split(".")[1],
+        "bench.mined_bytes": f'{design["fallback"]["ticket_bytes"]:,}',
         "m0.cheapest": cheapest,
         "m0.cheapest_frac": cheapest.split(".")[1],
     }

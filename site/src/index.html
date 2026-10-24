@@ -359,7 +359,7 @@ details[open] .chev { transform: rotate(180deg); }
       <p class="why">With script running, this page checks the ticket itself, step by step, the way a node does.</p>
       <div class="product"><canvas width="64" height="64" aria-label="The 64 by 64 block of the noisy product that this ticket computed"></canvas><p class="score">The 64 × 64 block of A′B′ this ticket computed, drawn one pixel per entry.</p></div>
       <ol class="steps"></ol>
-      <p class="vfoot">This device: <strong class="total">not run</strong>. A node on one laptop core: <strong>{{bench.verify_ms}} ms</strong> (median of 1,000).</p>
+      <p class="vfoot">This device: <strong class="total">not run</strong>. A node on one laptop core: <strong>{{bench.verify_ms}} ms</strong> (median of 1,000). This is a job's ticket, which carries its inputs; a ticket mined on beacon inputs is {{bench.mined_bytes}} bytes, because the verifier regenerates them.</p>
     </div>
   </div>
   <h2 class="split-head" id="check-head"><span>GPU work,</span><span>checked here.</span></h2>
@@ -461,7 +461,8 @@ details[open] .chev { transform: rotate(180deg); }
   <h2 id="stats-head" class="rise"><span>Measured,</span><span>not promised.</span></h2>
   <div class="ledger">
     <div class="row rise"><span class="w">{{dev7.fin_p50}}</span><span class="d"></span><p class="cap">ms median finality, seven nodes in five emulated regions <em>measured</em></p></div>
-    <div class="row rise"><span class="w">0</span><span class="d">.{{bench.verify_frac}}</span><p class="cap">ms to verify a ticket on one core <em>measured</em></p></div>
+    <div class="row rise"><span class="w">{{bench.mined_whole}}</span><span class="d">.{{bench.mined_frac}}</span><p class="cap">ms to verify a mined ticket on one core <em>measured</em></p></div>
+    <div class="row rise"><span class="w">{{bench.mined_bytes}}</span><span class="d"></span><p class="cap">bytes per mined ticket: the verifier regenerates its inputs from the beacon <em>measured</em></p></div>
     <div class="row rise"><span class="w">1</span><span class="d">.{{m0.cheapest_frac}}</span><p class="cap">× honest work, the cheapest attack we found on the final design <em>measured</em></p></div>
     <div class="row rise"><span class="w">{{gpu.mine_whole}}</span><span class="d">.{{gpu.mine_frac}}</span><p class="cap">% extra GPU time to mine during a 4096² multiply <em>measured</em></p></div>
     <div class="row rise"><span class="w">0</span><span class="d"></span><p class="cap">safety violations with up to a third of gravity attacking <em>simulated</em></p></div>

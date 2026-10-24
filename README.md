@@ -20,7 +20,7 @@ Local only: no token, no testnet, no mainnet, no real funds or keys.
 Every number in `docs/` comes from a run in this repo; raw outputs are in `docs/results/`.
 
 ```sh
-cargo test --workspace --release                       # 53 tests
+cargo test --workspace --release                       # 62 tests
 cargo build --release -p pulsar-node --features metal --bins
 ./target/release/pulsar-devnet --n 7 --duration-s 150 --latency regions:10 --miner metal --out-dir runs/devnet
 ./target/release/pulsar-attacks consensus --out-dir runs
@@ -34,6 +34,7 @@ cargo run --release -p pulsar-core --example dump_ticket > site/ticket.json
 python3 site/build.py --whitepaper <url> --blueprint <url>   # site/dist/ (needs npx for esbuild)
 ```
 
-The landing page verifies a real design-size ticket in the browser. `site/src/verify.js` is a
-line-for-line port of the Rust verifier; `dump_ticket` prints every intermediate value so the
-two can be cross-checked.
+The landing page verifies a real design-size job ticket (the kind that carries its inputs) in
+the browser. `site/src/verify.js` is a line-for-line port of the Rust verifier for that kind;
+`dump_ticket` prints every intermediate value so the two can be cross-checked. Mined tickets on
+beacon inputs (156 bytes) and correction tickets (89 bytes) are verified in Rust only.

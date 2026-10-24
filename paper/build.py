@@ -122,11 +122,10 @@ def m0_attack_table() -> str:
         ["Attack", "Layout", "MACs (n=4096)", "Core time", "Result"], rows, {2, 3})
 
 
-# Only runs whose GEMM baseline is near the clean rate (about 1.1–1.2 TMAC/s on this GPU). The
-# reproduction's n = 8192 and 16384 runs were taken while other work shared the GPU (best GEMM
-# 558 ms and 8,578 ms), so n = 8192 comes from the Construction T run (same modes, s = 288) and
-# n = 16384 is left out until a clean run exists.
-GPU_ROWS = ["m0_gpu_n4096.json", "m0_telescoped_n8192.json"]
+# Only runs whose GEMM baseline is near the clean rate (about 1.1–1.2 TMAC/s on this GPU): the
+# n = 4096 and 8192 runs are gated on it. n = 16384 comes after a minute of full load on this
+# fanless machine and has not had a clean run, so it is left out.
+GPU_ROWS = ["m0_gpu_n4096.json", "m0_gpu_n8192.json"]
 
 
 def m0_gpu_rows() -> tuple[str, dict]:
@@ -299,10 +298,11 @@ STUBS = [
     ("Gravity vesting; slashing on consensus and juror double votes", "real"),
     ("Orbit beacon from every block's VRF; committees frozen before their beacon", "real; the last leaders of an orbit can withhold blocks (one bit each)"),
     ("Jobs routed on the checkpoint beat by later block VRFs, fee burn, job-to-ticket binding", "real"),
+    ("Capability routing: delayed, queued model declarations; refunds; routing bench; input checked at posting", "real"),
     ("Light client: committee digests, handoffs, finality, inclusion, historical ticket sampling", "real"),
     ("Seal zero-knowledge proof", "<b>stub</b>: a trusted attester checks the witness and signs; its key is shared in the devnet"),
     ("Verified matrix jobs: row commitment, VRF challenge, Freivalds sketch, audit rows, fraud proofs, bond", "real; users read the product from the server (delivery is not modelled)"),
-    ("Construction T: beacon-bound fallback inputs, correction-layer tickets", "real"),
+    ("Construction T: beacon-bound fallback inputs the verifier regenerates, correction-layer tickets", "real; a job's correction is computed but not ticketed"),
     ("Input provenance (inputs are real activations)", "<b>stub</b>: inputs are public, regenerated from a seed"),
     ("Threshold beacon, DKG, SNARK-compressed handoffs", "not implemented"),
     ("Delegation, validator caps, inactivity leak, persistence, state sync, contracts", "not implemented"),
@@ -360,6 +360,28 @@ def consensus_section() -> tuple[str, list[dict]]:
     return t, fig
 
 
+def verify_section() -> tuple[dict[str, str], str]:
+    """Table 2a and the ticket figures the text quotes, from bench_verify.json (one CPU core)."""
+    cases = load("bench_verify.json")["cases"]
+    names = {"committed": "job (inputs opened)", "fallback": "mined (inputs regenerated)", "correction": "correction layer"}
+    rows = [
+        [c["params"], f'{c["n"]:,}', names[c["kind"]], f'{c["ticket_bytes"]:,}', f'{c["verify_us"]["p50"]:.0f}', f'{c["verify_us"]["p99"]:.0f}']
+        for c in cases
+    ]
+    t = table(
+        f"<b>Table 2a.</b> Ticket verification on one M3 core ({cases[0]['samples']:,} tickets per row, t = {cases[0]['t']}, "
+        f"r = {cases[0]['r']}, s = {cases[0]['s']}). Correction tickets regenerate whole rows of length n, so they cost more "
+        f"as n grows; they are 2s/(n + 2s) of a job's multiply-adds.",
+        ["Size", "n", "Ticket", "Bytes", "p50 µs", "p99 µs"],
+        rows,
+        numeric={1, 3, 4, 5},
+    )
+    design = {c["kind"]: c for c in cases if c["params"] == "design"}
+    vals = {f"verify.{k}_bytes": f'{c["ticket_bytes"]:,}' for k, c in design.items()}
+    vals |= {f"verify.{k}_p50": f'{c["verify_us"]["p50"]:.0f}' for k, c in design.items()}
+    return vals, t
+
+
 def main() -> None:
     tpl = (ROOT / "paper" / "whitepaper.template.html").read_text()
     gpu_table, gpu_vals = m0_gpu_rows()
@@ -368,8 +390,7 @@ def main() -> None:
     tele_vals, tele_table = telescoped_values()
     attacks4 = load("m0_attacks_n4096.json")["attacks"]
     final = next(a for a in attacks4 if a.get("layout", "").startswith("PermPath"))
-    bench = {c["params"]: c for c in load("bench_verify.json")["cases"]}
-    quiet = load("m0_gpu_n4096.json")
+    verify_vals, verify_table = verify_section()
     c, u, x = rental_optimum()
     s_day = 320_000 * 0.20 * 24
     tests = (RES / "tests.txt").read_text().strip() if (RES / "tests.txt").exists() else "the test suite"
@@ -377,12 +398,6 @@ def main() -> None:
         "meta.date": "October 24, 2026",
         "meta.commit": (RES / "COMMIT").read_text().strip() if (RES / "COMMIT").exists() else "unknown",
         "meta.tests": tests,
-        # The quiet-machine measurement (the M0 run at n = 4096); bench_verify.json in this
-        # run was taken under heavy load, where old and new code both measured about 2x.
-        "bench.verify_design_p50": f'{quiet["verify_us"]["p50"]:.0f}',
-        "bench.verify_design_p99": f'{quiet["verify_us"]["p99"]:.0f}',
-        "bench.verify_design_bytes": f'{quiet["ticket_bytes"]["max"]:,}',
-        "bench.verify_loaded_p50": f'{bench["design"]["verify_us"]["p50"]:.0f}',
         "m0.overhead_min": gpu_vals["overhead_min"],
         "m0.overhead_max": gpu_vals["overhead_max"],
         "m0.useful_min": gpu_vals["useful_min"],
@@ -404,12 +419,14 @@ def main() -> None:
         **ab_values(),
         **liveness_values(),
         **tele_vals,
+        **verify_vals,
         "table:handoff": handoff_table(),
         **handoff_values(),
         "table:stubs": stub_table(),
         "table:finality": fin_table,
         "table:consensus": cons_table,
         "table:telescoped": tele_table,
+        "table:verify": verify_table,
         "json:data": json.dumps({"finality": fin_fig, "consensus": cons_fig}),
     }
     out = re.sub(r"\{\{([^}]+)\}\}", lambda m: values[m.group(1)], tpl)

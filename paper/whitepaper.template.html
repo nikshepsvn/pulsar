@@ -90,7 +90,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 </ul>
 <p>We implement the design end to end in Rust and Metal and evaluate it on an Apple M3.</p>
 <ul>
-<li><b>Tickets:</b> a ticket verifies in {{bench.verify_design_p50}} µs (p50) from {{bench.verify_design_bytes}} bytes <span class="lab m">measured</span>.</li>
+<li><b>Tickets:</b> a mined ticket is {{verify.fallback_bytes}} bytes and verifies in {{verify.fallback_p50}} µs (p50) on one CPU core; a job's ticket, which carries its inputs, is {{verify.committed_bytes}} bytes and verifies in {{verify.committed_p50}} µs <span class="lab m">measured</span>.</li>
 <li><b>Mining overhead:</b> mining adds {{m0.overhead_min}}–{{m0.overhead_max}}% to a plain GEMM <span class="lab m">measured</span>.</li>
 <li><b>Finality:</b> a seven-process devnet with emulated inter-region latency finalizes at {{dev7.fin_p50}} ms p50 <span class="lab m">measured</span>.</li>
 <li><b>Light client:</b> a handoff is {{handoff.full_bytes}} bytes when the whole committee signs, at every committee size we tested up to {{handoff.max_committee}}, or {{handoff.full_mb}} MB a year at hourly orbits <span class="lab m">measured</span>.</li>
@@ -123,7 +123,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 </ul>
 <p>Pulsar takes the work off the critical path. GPUs mine on a slow clock (an orbit, one hour in the design <span class="lab t">target</span>, 150 views in our devnet). Tickets earn <em>gravity</em>, which is unvested reward that serves as voting power. A committee weighted by gravity finalizes blocks on a fast clock (the spin) in three network hops. Our contributions:</p>
 <ol>
-<li><b>Slice tickets</b> (§4): a per-chunk variant of cuPOW whose 33.5 KB tickets verify on one laptop CPU core in {{bench.verify_design_p50}} µs (median) with no proof system <span class="lab m">measured</span>. We ran systematic hardness attacks that broke four naive variants and fixed the layout <span class="lab m">measured</span>.</li>
+<li><b>Slice tickets</b> (§4): a per-chunk variant of cuPOW whose tickets verify on one laptop CPU core in {{verify.fallback_p50}} µs (median) with no proof system. Mined tickets are {{verify.fallback_bytes}} bytes, because the verifier regenerates their inputs from the beacon <span class="lab m">measured</span>. We ran systematic hardness attacks that broke four naive variants and fixed the layout <span class="lab m">measured</span>.</li>
 <li><b>Gravity</b> (§5): voting power that is earned by work, cannot be transferred, and vests linearly. We derive the cheapest rental attack against it <span class="lab d">derived</span>.</li>
 <li><b>Dark jury</b> (§7): a secret, gravity-weighted, single-use jury. One vote reveals one point on a committed line, and two votes reveal the voter's identity secret, so anonymous votes are accountable <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
 <li><b>Routed demand</b> (§8): paid jobs are routed two checkpoints after posting by a hash of block VRFs proposed after the job. The expected profit of self-dealing is negative whenever the useful-work bonus satisfies a simple bound, including when a coalition withholds its own blocks <span class="lab d">derived</span> <span class="lab s">simulated</span>.</li>
@@ -193,27 +193,23 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <p>The ticket hash is <math><mi>h</mi><mo>=</mo><mtext>BLAKE3</mtext><mo>(</mo><mi>σ</mi><mo>‖</mo><mi>i</mi><mo>‖</mo><mi>j</mi><mo>‖</mo><mi>ℓ</mi><mo>‖</mo><mi>φ</mi><mo>)</mo></math>, a single 52-byte compression, where <math><mi>φ</mi></math> is the fold. A ticket wins when the first 64 bits of <math><mi>h</mi></math> fall below the target. The design point is <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>, <math><mi>t</mi><mo>=</mo><mn>64</mn></math>, <math><mi>r</mi><mo>=</mo><mn>256</mn></math>, <math><mi>s</mi><mo>=</mo><mn>257</mn></math>.</p>
 
 <h3>4.2 Verification</h3>
-<p>A ticket carries:</p>
+<p>Every ticket carries the beacon, the miner, two input identifiers, the indices, a nonce and the claimed fold <math><mi>φ</mi></math> of its slice. The rest depends on where its inputs came from:</p>
 <ul>
-<li>the beacon, miner, roots and indices;</li>
-<li>the claimed fold <math><mi>φ</mi></math> of its slice;</li>
-<li>the raw blocks <math><msub><mi>A</mi><mrow><mi>i</mi><mi>ℓ</mi></mrow></msub></math> and <math><msub><mi>B</mi><mrow><mi>ℓ</mi><mi>j</mi></mrow></msub></math>;</li>
-<li>two Merkle paths of exact depth.</li>
+<li><b>Job tickets</b> (nonce 0) multiply a routed job's committed inputs, the model's weights and the posted input. They also carry the raw blocks <math><msub><mi>A</mi><mrow><mi>i</mi><mi>ℓ</mi></mrow></msub></math> and <math><msub><mi>B</mi><mrow><mi>ℓ</mi><mi>j</mi></mrow></msub></math> and two Merkle paths of exact depth to the job's roots.</li>
+<li><b>Fallback tickets</b> (nonce ≠ 0) mine on inputs that expand from (beacon, miner, nonce), <math><mi>A</mi></math> by rows and <math><mi>B</mi></math> by columns. The identifiers are hashes of that triple and nothing else is sent: {{verify.fallback_bytes}} bytes. Mining runs on these whenever no job is routed.</li>
+<li><b>Correction tickets</b> (§4.5) exist only on fallback inputs: {{verify.correction_bytes}} bytes.</li>
 </ul>
 <p>The verifier then:</p>
 <ol>
-<li>rejects inputs outside <math><mo>[</mo><mo>−</mo><mn>64</mn><mo>,</mo><mn>63</mn><mo>]</mo></math>;</li>
+<li>rejects job inputs outside <math><mo>[</mo><mo>−</mo><mn>64</mn><mo>,</mo><mn>63</mn><mo>]</mo></math>;</li>
 <li>hashes the claimed fold and rejects the ticket if it misses the target, which costs one hash;</li>
-<li>checks both openings;</li>
+<li>checks both openings, or, for a fallback ticket, that the identifiers name its (beacon, miner, nonce), then expands the two blocks it needs, seeking straight to the chunk in the BLAKE3 output stream;</li>
 <li>regenerates only the noise rows and columns the blocks touch;</li>
 <li>recomputes one slice, folds it, and requires exactly <math><mi>φ</mi></math>.</li>
 </ol>
 <p>The claim is what makes the miner do the work. If a ticket did not commit to its fold, a miner could skip the multiply, submit every candidate slice, and let validators find its winners. Pulsar's first implementation had this hole, and an adversarial review of the code found it. A miner that skips the multiply now has to guess 64 bits. Nodes also check a ticket before keeping or relaying it, so unworked candidates go no further than the first peer.</p>
-<p>Measured on one M3 core <span class="lab m">measured</span>:</p>
-<ul>
-<li>design parameters, on a quiet machine: {{bench.verify_design_bytes}} B per ticket, p50 {{bench.verify_design_p50}} µs, p99 {{bench.verify_design_p99}} µs;</li>
-<li>under heavy load from other processes, p50 {{bench.verify_loaded_p50}} µs. Interleaved with the new code under the same load, the code from before the claimed fold measured the same.</li>
-</ul>
+<p>Table 2a gives the cost of each kind on one M3 core <span class="lab m">measured</span>. A fallback ticket trades bytes for hashing: the validator expands <math><mn>2</mn><mi>t</mi><mi>r</mi></math> = 32 KB of input instead of downloading it.</p>
+<div class="tbl">{{table:verify}}</div>
 <p>The target was about 1 ms and about 32 KB <span class="lab t">target</span>.</p>
 
 <h3>4.3 Hardness</h3>
@@ -258,15 +254,15 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <math display="block"><mover><mi>A</mi><mo>~</mo></mover><mo>=</mo><mo>[</mo><mi>A</mi><mo>′</mo><mo>∣</mo><mo>−</mo><msub><mi>X</mi><mn>1</mn></msub><mo>∣</mo><mo>−</mo><msub><mi>E</mi><mi>L</mi></msub><mo>]</mo><mo>,</mo><mspace width="1em"/><mover><mi>B</mi><mo>~</mo></mover><mo>=</mo><mo>[</mo><mi>B</mi><mo>′</mo><mo>;</mo><msub><mi>F</mi><mi>R</mi></msub><mo>;</mo><msub><mi>W</mi><mn>2</mn></msub><mo>]</mo><mo>,</mo><mspace width="1em"/><msub><mi>X</mi><mn>1</mn></msub><mo>=</mo><mi>A</mi><msub><mi>F</mi><mi>L</mi></msub><mo>+</mo><msub><mi>E</mi><mi>L</mi></msub><mi>Π</mi><mo>,</mo><mspace width="1em"/><msub><mi>W</mi><mn>2</mn></msub><mo>=</mo><msub><mi>E</mi><mi>R</mi></msub><mi>B</mi><mo>′</mo><mo>−</mo><mi>Π</mi><msub><mi>F</mi><mi>R</mi></msub><mo>,</mo></math>
 <p>so <math><mover><mi>A</mi><mo>~</mo></mover><mover><mi>B</mi><mo>~</mo></mover><mo>=</mo><mi>A</mi><mo>′</mo><mi>B</mi><mo>′</mo><mo>−</mo><mi>A</mi><mi>F</mi><mo>−</mo><mi>E</mi><mi>B</mi><mo>′</mo><mo>=</mo><mi>A</mi><mi>B</mi></math> exactly <span class="lab d">derived</span>. The useful product is just the accumulator after the last layer, and the correction becomes mined work like any chunk.</p>
 <ul>
-<li><b>Π is drawn late.</b> It comes from a second seed, fixed by Merkle commitments to <math><mi>A</mi><msub><mi>F</mi><mi>L</mi></msub></math> and <math><msub><mi>E</mi><mi>R</mi></msub><mi>B</mi><mo>′</mo></math>. A miner therefore cannot choose those to cancel the <math><msub><mi>E</mi><mi>L</mi></msub><mi>Π</mi></math> term.</li>
-<li><b>Implementation.</b> The Metal miner matches a CPU reference bit for bit, for the second seed and every correction score, and its accumulator equals <math><mi>A</mi><mi>B</mi></math> even at extreme inputs <span class="lab m">measured</span>.</li>
+<li><b>Π comes from the seed.</b> Inputs are bound before the seed exists (below), so <math><mi>A</mi><msub><mi>F</mi><mi>L</mi></msub></math> and <math><msub><mi>E</mi><mi>R</mi></msub><mi>B</mi><mo>′</mo></math> are fixed by then, and a miner cannot choose them to cancel the <math><msub><mi>E</mi><mi>L</mi></msub><mi>Π</mi></math> term. Our first version committed to those gathers to draw Π; a review found that nothing tied the committed gathers to the miner's inputs, so a miner could pick them. The commitments are gone.</li>
+<li><b>Implementation.</b> The Metal miner matches a CPU reference bit for bit, for every correction score, and its accumulator equals <math><mi>A</mi><mi>B</mi></math> even at extreme inputs <span class="lab m">measured</span>.</li>
 </ul>
 <div class="tbl">{{table:telescoped}}</div>
 <p>Reading <span class="lab m">measured</span>:</p>
 <ul>
-<li><b>With self-chosen inputs, T sits at the floor:</b> {{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> (floor {{tele.floor4096}}%) and {{tele.gap8192}}% at 8192 (floor {{tele.floor8192}}%), down from {{tele.today4096}}% and {{tele.today8192}}%.</li>
-<li><b>Bound inputs should close the gap.</b> If inputs come only from routed jobs or the beacon, no miner knows its product, and the gap should vanish. It doesn't yet: {{tele.bound4096}}% and {{tele.bound8192}}%, kernel only. At <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> roughly half of that is writing the useful product, which shrinks as <math><mn>1</mn><mo>/</mo><mi>n</mi></math>. The rest comes from correction layers running about 5% slower per multiply-add than main chunks. Neither memory traffic nor the float-to-integer flushes explain it: halving operand size and flushing 20× less often both left the time unchanged <span class="lab m">measured</span>. The cause is open.</li>
-<li><b>On chain.</b> Fallback mining inputs now expand from the beacon, the miner and a nonce, and the ledger accepts a ticket only if its inputs are a job routed to that miner or those fallback inputs. No miner therefore knows its product in advance. Correction-layer tickets are a transaction of their own: each opens its committed gather block, and the verifier regenerates the noise, recomputes the t×t layer product and checks the claimed fold. In simulation both kinds of work win tickets in proportion to their depth, and on the GPU devnet the miner's correction tickets are accepted and sampled by light clients <span class="lab s">simulated</span>.</li>
+<li><b>With self-chosen inputs, T sits at or near the floor:</b> {{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> (floor {{tele.floor4096}}%) and {{tele.gap8192}}% at 8192 (floor {{tele.floor8192}}%), down from {{tele.today4096}}% and {{tele.today8192}}%.</li>
+<li><b>Bound inputs should close the gap.</b> If inputs come only from routed jobs or the beacon, no miner knows its product, and the gap should vanish. It doesn't yet: {{tele.bound4096}}% and {{tele.bound8192}}%, kernel only. At <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> roughly half of that is writing the useful product, which shrinks as <math><mn>1</mn><mo>/</mo><mi>n</mi></math>. The rest comes from correction layers running about 4.5% slower per multiply-add than main chunks. Neither memory traffic nor the float-to-integer flushes explain it: halving operand size and flushing 20× less often both left the time unchanged <span class="lab m">measured</span>. The cause is open.</li>
+<li><b>On chain.</b> Fallback mining inputs now expand from the beacon, the miner and a nonce, and the ledger accepts a ticket only if its inputs are a job routed to that miner or those fallback inputs. No miner therefore knows its product in advance. Correction-layer tickets are a transaction of their own, {{verify.correction_bytes}} bytes, and exist only on fallback inputs: the verifier regenerates the rows of <math><mi>A</mi></math> or columns of <math><mi>B</mi><mo>′</mo></math> the layer needs, recomputes the t×t layer product and checks the claimed fold (Table 2a). A job's correction is computed but not ticketed, since a verifier cannot regenerate the job's inputs. In simulation both kinds of work win tickets in proportion to their depth, and on the GPU devnet the miner's correction tickets are accepted and sampled by light clients <span class="lab s">simulated</span>.</li>
 </ul>
 <div class="tbl">{{table:m0_gpu}}</div>
 
@@ -357,7 +353,8 @@ which anyone can match against the registry and slash. <span class="lab d">deriv
 <div class="tbl">{{table:deanon}}</div>
 
 <h2 id="demand">8 Routed demand</h2>
-<p><b>Mechanism.</b> A user posts a job: a whitelisted model, a fee <math><mi>F</mi></math> that is locked, and a commitment to the input. Routing runs on the checkpoint beat, not the orbit clock. A job posted in checkpoint <math><mi>c</mi></math> is routed at the start of checkpoint <math><mi>c</mi><mo>+</mo><mn>2</mn></math> or later. The routing value is a running hash of every finalized block's VRF, and by then it must hold at least half a checkpoint of blocks proposed after the job's own block. Routing draws a server weighted by gravity from the orbit's committee, which in the MVP is every gravity holder. A job therefore waits seconds for its server, not an orbit. If views were skipped, it waits longer instead of becoming predictable. Refunds count finalized blocks after routing, not time, so a stall cannot refund a job before its server could answer.</p>
+<p><b>Mechanism.</b> A user posts a job: a whitelisted model, a fee <math><mi>F</mi></math> that is locked, and a commitment to the input. The ledger checks the commitment against the input when the job is posted, and a signed mismatch burns the fee: a job nobody can serve would otherwise get an honest server benched for letting it lapse (below). Routing runs on the checkpoint beat, not the orbit clock. A job posted in checkpoint <math><mi>c</mi></math> is routed at the start of checkpoint <math><mi>c</mi><mo>+</mo><mn>2</mn></math> or later. The routing value is a running hash of every finalized block's VRF, and by then it must hold at least half a checkpoint of blocks proposed after the job's own block. Routing draws a server weighted by gravity from the orbit's committee, which in the MVP is every gravity holder, among the members that serve the job's model and are not benched from routing. A job therefore waits seconds for its server, not an orbit. If views were skipped, it waits longer instead of becoming predictable. Refunds count finalized blocks after routing, not time, so a stall cannot refund a job before its server could answer.</p>
+<p><b>Capabilities.</b> Each validator declares which whitelisted models it serves, and can change the list at any time. A declaration takes effect at the second routing beat after its block, and declarations queue rather than replace each other. Both rules matter, because the leader of the last block before a beat can compute that beat's routing value. If declarations took effect at once, it could add or drop a model in that block to choose its jobs. If a new declaration replaced a pending one, it could cancel the pending one at the last moment, and the automated review of our first fix found exactly that. A job no eligible member serves is refunded after the timeout. A server that lets a routed job lapse sits out of routing for a fixed number of checkpoints (20 in the devnet), so jobs stop landing on servers that don't serve.</p>
 <p><b>Settlement.</b> The server returns a result with a job-bound slice ticket: a valid slice whose <math><mi>A</mi></math> root is the model's registered weight root, whose <math><mi>B</mi></math> root is the job's input root, and whose seed is bound to the server. Then:</p>
 <ul>
 <li>a fraction <math><mi>β</mi></math> of the fee is burned;</li>
@@ -457,6 +454,7 @@ so faking loses money if <math><mi>B</mi><mo>&lt;</mo><mi>F</mi><mo>(</mo><mn>1<
   <li>With the correction unticketed, a pure miner pays {{m0.useful_min}}–{{m0.useful_max}}% less than a useful one on our GPU.</li>
   <li>Construction T brings this to the proven floor of Theorem B ({{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>) while miners choose their inputs.</li>
   <li>With inputs now bound to jobs or the beacon, what remains is the correction loop's lower efficiency on our GPU and the cost of writing the product. A profit-maximizing pure miner can still skip correction layers, because they cost more per ticket.</li>
+  <li>A job's own correction layers are computed but not ticketed, because a verifier cannot regenerate a job's inputs. Serving a job therefore earns fewer tickets per multiply-add than fallback mining, by the correction's share <math><mn>2</mn><mi>s</mi><mo>/</mo><mo>(</mo><mi>n</mi><mo>+</mo><mn>2</mn><mi>s</mi><mo>)</mo></math>, which the job fee has to cover.</li>
   <li>Consensus weight therefore still never depends on usefulness.</li>
   </ul></li>
 <li><b>Stubs.</b> The zero-knowledge seal proof, input provenance (a replay check), delivery of results to users, and private inputs are stubbed or missing. There is no threshold beacon, so the last leaders of an orbit or routing window can withhold blocks to bias randomness (§5, §8).</li>

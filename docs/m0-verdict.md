@@ -24,8 +24,8 @@ noise layout **PermPath**, fold = two-lane sum of `fmix32(entry ⊕ key)`, ticke
 
 | Target | Measured | Status |
 |---|---|---|
-| Verify a ticket in about 1 ms | p50 **224 µs**, p99 256 µs (n = 4096, 300 tickets, one core, quiet machine, `m0_gpu_n4096.json`); about twice that under heavy load, for old and new code alike (Phase 2) | met |
-| About 32 KB per ticket | **33,558 B** (n = 4096), 33,686 B (n = 8192), 33,814 B (n = 16384), with the 8-byte claimed fold | met (Merkle paths grow with log n) |
+| Verify a ticket in about 1 ms | p50 **196 µs**, p99 204 µs (n = 4096, 300 tickets, one core, quiet machine, `m0_gpu_n4096.json`). Tickets mined on beacon inputs: p50 245 µs; correction tickets: 781 µs (`bench_verify.json`). About twice that under heavy load. | met |
+| About 32 KB per ticket | Job tickets, which carry their inputs: **33,566 B** (n = 4096), 33,694 B (n = 8192). Tickets mined on beacon inputs: **156 B**, correction tickets 89 B, at any n | met |
 | GPU agrees with CPU | 0 score mismatches of 64 sampled tickets per run; full equality on every slice at n = 512 (unit test); exact `A·B` (0 mismatches of 256 entries per run) | met |
 
 At n = 16384 the verify run came right after ~1 minute of full GPU load and showed p50 577 µs,
@@ -59,7 +59,7 @@ mining runs see different heat.
   (`docs/results/ab_fused_correction.json`) found only a small gain at n = 4096: useful overhead
   36.9% → 34.5%. An earlier A/B under GPU contention suggested much more; that was contention.
 - **Per-attempt time:** about 1 µs per slice, which makes mining a near-memoryless lottery.
-- **Ticket format:** tickets now carry their claimed fold (33,558 B at n = 4096). Verification
+- **Ticket format:** tickets now carry their claimed fold (33,566 B at n = 4096 for a job's ticket). Verification
   checks the claim's hash first and then requires the product to fold to it exactly. Before
   that, a miner could submit unworked candidates and let validators find its winners
   (`research/hardness.md` §5.0, fixed in `40c94ef`).
@@ -74,30 +74,33 @@ two more ticketed layers:
 
   Ã = [A′ | −X₁ | −E_L],  B̃ = [B′ ; F_R ; W₂],  X₁ = A·F_L + E_L·Π,  W₂ = E_R·B′ − Π·F_R,
 
-so Ã·B̃ = A·B exactly. Π is drawn after the miner commits to A·F_L and E_R·B′.
+so Ã·B̃ = A·B exactly. Inputs are bound before the seed exists (routed jobs or beacon-derived
+fallback inputs), so A·F_L and E_R·B′ are fixed by then and Π comes from the seed. A first
+version drew Π from commitments to the two gathers; a review found nothing tied those
+commitments to the miner's inputs, and they are gone (`b3e9d15`).
 
 - **Reference and kernel:** `pulsar_core::telescoped` defines the layers. The Metal miner's
-  `Telescoped` mode matches it bit for bit: the second seed, every correction score, and an exact
-  A·B, including extreme inputs.
-- **Measured** on this M3 with s = 288, interleaved and rotated, with a clean GPU (GEMM 57.0 ms at
-  n = 4096, 471 ms at 8192). From `docs/results/m0_telescoped_n{4096,8192}.json`:
+  `Telescoped` mode matches it bit for bit: every correction score and an exact A·B, including
+  extreme inputs.
+- **Measured** on this M3 with s = 288, interleaved and rotated, with a clean GPU (best GEMM
+  55.7 ms at n = 4096, 443 ms at 8192). From `docs/results/m0_telescoped_n{4096,8192}.json`:
 
 | n | Today: useful vs pure per ticket | T: useful vs a miner that knows its product | Proven floor | T with bound inputs: per ticketed depth vs pure, kernel only |
 |---|---|---|---|---|
-| 4096 | +26.4% | **+6.1%** | +6.6% | +9.3% |
-| 8192 | +13.8% | **+4.2%** | +3.4% | +6.6% |
+| 4096 | +25.8% | **+6.5%** | +6.6% | +8.5% |
+| 8192 | +14.0% | **+4.5%** | +3.4% | +5.7% |
 
 Reading:
 
-- **With self-chosen inputs, T is at the floor.** The measured gap at n = 4096 even falls just
-  under the cost-model floor, because fixed costs such as noise application and the product
-  write are shared by both miners.
+- **With self-chosen inputs, T is at or near the floor:** 6.5% against 6.6% at n = 4096, 4.5%
+  against 3.4% at 8192. Fixed costs such as noise application and the product write are shared
+  by both miners, which is how the n = 4096 gap can sit at the cost-model floor.
 - **With bound inputs it should reach about 0, and doesn't yet.** Bound inputs come from routed
-  jobs or the beacon, so no miner knows its product. At n = 4096 the remaining ~9% splits in
-  two:
+  jobs or the beacon, so no miner knows its product. At n = 4096 the remaining ~8.5% splits
+  in two:
   - **About 4% is writing the useful product.** That cost is inherent to delivering output and
     shrinks as 1/n.
-  - **About 5% is the correction loop running slower per multiply-add than a main chunk.**
+  - **About 4.5% is the correction loop running slower per multiply-add than a main chunk.**
 - **What doesn't explain the slower correction loop** (both measured on a clean GPU):
   - Bandwidth: storing the operands as int16 instead of float32 didn't change it.
   - The float-to-int flushes: flushing every 3 steps or every 64 gave the same time, 72.6 vs
@@ -106,8 +109,9 @@ Reading:
   So int8 limbs, proposed to avoid those flushes, aren't expected to help on this GPU. The cause
   is still open. The next candidate is running the correction as extra chunks of the main loop
   instead of a separate pass.
-- **Set-up is not fused yet:** 11 ms at n = 4096, 31 ms at 8192. Most of it is a CPU readback
-  that hashes the two gathers.
+- **Set-up:** 2.3 ms at n = 4096 and 7.2 ms at 8192, down from 11 and 31 ms. With Π drawn from
+  the seed, the correction no longer reads the gathers back to hash them mid-pass, and runs as
+  one command buffer.
 
 ## Attacks
 
@@ -156,14 +160,15 @@ test Pearl's code and make no claim about it.
   primitive. The security argument only needs it to have no algebraic shortcut over the
   integers, which we haven't proven.
 - **Pure miners are still a little cheaper than useful miners.**
-  - With the correction unticketed, a miner that keeps no useful output skips it: +21.7% to
-    +32.6% on this GPU.
-  - Construction T (above) brings that to the proven floor (6.1% at n = 4096) while miners choose
+  - With the correction unticketed, a miner that keeps no useful output skips it: +20.2% to
+    +33.4% on this GPU.
+  - Construction T (above) brings that to the proven floor (6.5% at n = 4096) while miners choose
     their inputs.
-  - Binding inputs to jobs should remove the rest, but correction layers still cost about 1.4×
-    per multiply-add (cause still open).
-  - T is on chain since `8153dfe`: fallback inputs expand from the beacon, and correction
-    layers have their own tickets.
+  - Binding inputs to jobs should remove the rest, but correction layers still run about 4.5%
+    slower per multiply-add (cause still open).
+  - T is on chain: fallback inputs expand from the beacon, and correction layers have their own
+    tickets (89 bytes; `8153dfe`, `b3e9d15`). A job's correction is computed but not ticketed,
+    since a verifier cannot regenerate a job's inputs.
   - Pulsar's design rule therefore stands: consensus weight counts work, and rewards may favor
     useful work.
 - **One machine, one GPU family.** NVIDIA int8 tensor cores would change absolute rates and maybe

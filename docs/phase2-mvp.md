@@ -10,21 +10,21 @@ Machine: MacBook Air M3 (Mac15,12, fanless), 8 CPU cores, 10-core GPU, 24 GB, ma
 
 ## What runs
 
-`cargo test --workspace --release` passes **53 tests, 0 failures**:
+`cargo test --workspace --release` passes **62 tests, 0 failures**:
 
 | Area | Tests |
 |---|---|
 | Slice tickets (core), including the claimed fold | 14 |
-| Construction T reference (layers sum to A·B, the known-product floor, Π binding) | 3 |
+| Construction T and fallback tickets (layers sum to A·B, the known-product floor, regenerated inputs, forged and moved correction tickets) | 6 |
 | BLS and line crypto | 3 |
 | Metal GPU miner, including Construction T against the reference | 4 |
 | Jury lottery and seals | 3 |
 | Freivalds row checks | 1 |
-| Adversarial scenarios: equivocation, juror double vote, silent node, routed jobs, message loss, wrong product, unworked ticket | 7 |
+| Adversarial scenarios: equivocation, juror double vote, silent node, routed jobs, message loss, wrong product, unworked ticket, chosen-input correction tickets | 8 |
 | End-to-end happy path | 1 |
 | Light client | 1 |
 | Beacon | 2 |
-| Ledger timing: frozen committees, routing and refunds, slashes, leader benches | 4 |
+| Ledger timing: frozen committees, routing and refunds, slashes, leader benches, capability routing, declaration delay and queue, input checked at posting | 9 |
 | Vote checking, early nullify, adaptive timeouts | 5 |
 | Verified jobs: payment, fraud proof, audit rows, forfeit, malformed sketch | 5 |
 
@@ -55,7 +55,9 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
   view, beacon), checked before voting. Beacon(k+1) mixes the VRFs of every finalized block of
   orbit k−1, after committee(k+1) was frozen. Jobs are routed on the checkpoint beat, two
   checkpoints after posting, by a running hash of block VRFs that must include half a checkpoint
-  of blocks after the job.
+  of blocks after the job. A job goes only to a validator that declared its model; declarations
+  take effect two checkpoints after inclusion and queue, so the leader before a routing beat
+  can't steer its own eligibility. A job's input is checked against its root when it is posted.
 - **Checks votes optimistically.** Votes are tallied first and a quorum is checked as one BLS
   aggregate; a failed aggregate falls back to per-vote checks, and conflicting votes are checked
   at once.
@@ -73,9 +75,11 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
   total weight) plus the previous orbit's ticket root, rebuilds the certificate as signatures
   arrive, and serves a light-client endpoint.
 - **Mines the useful product's correction too (Construction T).** Fallback mining inputs
-  expand from (beacon, miner, nonce), and the ledger only accepts tickets whose inputs are
-  those or a job routed to the miner. Main chunks and both correction layers win tickets;
-  correction tickets open the committed gather block and are checked by regenerating the noise.
+  expand from (beacon, miner, nonce), A by rows and B by columns, and the ledger only accepts
+  tickets whose inputs are those or a job routed to the miner. A fallback ticket carries no
+  inputs (156 bytes): the verifier regenerates the blocks it needs. Main chunks and both
+  correction layers win tickets; correction tickets (89 bytes, fallback inputs only) are checked
+  by regenerating the rows and columns the layer needs and recomputing it.
 - **Mines on the GPU** with `--miner metal` (the `metal` feature), using the M0 kernel in its
   telescoped mode.
 
@@ -89,11 +93,12 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 | Gravity vesting, slashing on equivocation and juror double votes | real |
 | Orbit beacon from every block's VRF; committees frozen before their beacon | real; the last leaders of an orbit can withhold blocks (about one bit each) |
 | Job routing on the checkpoint beat by later block VRFs, fee burn, job-to-ticket binding | real; withholding bound in Phase 3 |
+| Capability routing: model declarations (delayed two checkpoints, queued), refunds for jobs nobody serves, routing bench for lapsing servers, input checked at posting | real |
 | Light client: committee digests, handoffs, finality certificates, inclusion proofs, historical ticket sampling | real |
 | Leader reputation, early nullify, adaptive timeouts | real (liveness only; safety does not depend on them) |
 | **Seal zero-knowledge proof** | **stub**: a trusted attester checks the private witness (VRF proof, seat count, identity, line) and signs. The attester key is shared across the devnet, so this models a sound proof but is not one. |
 | Verified matrix jobs (row-claim Freivalds): commit to C = A·B by rows, VRF challenge, sketch, audit rows, fraud proofs, bond | real; users fetch C straight from the server (delivery and fair exchange are not modelled) |
-| Construction T on chain: beacon-bound fallback inputs, correction-layer tickets | real |
+| Construction T on chain: beacon-bound fallback inputs regenerated by the verifier, correction-layer tickets | real; a job's correction is computed but not ticketed |
 | **Input provenance** | **stub**: job inputs are public, regenerated from a seed. Nothing checks that an input came from a real forward pass (a TOPLOC-style replay check would). |
 | Threshold beacon and DKG | not implemented; committee digests make handoffs constant-size without them |
 | Validator registry | fixed at genesis; no joins, no delegation, no committee cap |
@@ -107,26 +112,26 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 
 | Setup | p50 | p90 | p99 | Kind |
 |---|---|---|---|---|
-| Devnet, 7 nodes, 5 regions + 10 ms jitter, GPU mining | **200 ms** | 228 ms | 318 ms | measured |
-| Devnet, 13 nodes, 5 regions + 10 ms jitter, GPU mining | **245 ms** | 299 ms | 793 ms | measured, load-sensitive (below) |
+| Devnet, 7 nodes, 5 regions + 10 ms jitter, GPU mining | **200 ms** | 227 ms | 236 ms | measured |
+| Devnet, 13 nodes, 5 regions + 10 ms jitter, GPU mining | **231 ms** | 279 ms | 300 ms | measured, load-sensitive (below) |
 | Sim, 7 nodes, 50 ms constant | 150 ms | 150 ms | 150 ms | simulated |
-| Sim, 7 nodes, uniform 40–150 ms | 293 ms | 325 ms | 349 ms | simulated |
-| Sim, 7 nodes, 5 regions | 186 ms | 211 ms | 220 ms | simulated |
-| Sim, 13 nodes, 5 regions | 218 ms | 266 ms | 285 ms | simulated |
-| Sim, 19 nodes, 5 regions | 252 ms | 284 ms | 308 ms | simulated |
-| Sim, 7 nodes, 5 regions, 5% message loss | 200 ms | 247 ms | 297 ms | simulated |
-| Sim, 13 nodes, 5 regions, 5% message loss | 229 ms | 275 ms | 302 ms | simulated |
+| Sim, 7 nodes, uniform 40–150 ms | 296 ms | 327 ms | 353 ms | simulated |
+| Sim, 7 nodes, 5 regions | 185 ms | 211 ms | 220 ms | simulated |
+| Sim, 13 nodes, 5 regions | 219 ms | 266 ms | 285 ms | simulated |
+| Sim, 19 nodes, 5 regions | 252 ms | 285 ms | 308 ms | simulated |
+| Sim, 7 nodes, 5 regions, 5% message loss | 201 ms | 249 ms | 294 ms | simulated |
+| Sim, 13 nodes, 5 regions, 5% message loss | 234 ms | 280 ms | 311 ms | simulated |
 
 Finality here is proposal to finalized, at every node, for every block. The 5-region delays
 are an input assumption, roughly half of typical public inter-region round-trip times; see
 `net::REGION_ONE_WAY_MS`.
 
-- **The 0.4 s median target is met at every size tested.** The p99 is met by the 7-node devnet
-  and by every simulated network.
+- **The 0.4 s target is met at every size tested,** at the median and at p99, by both devnets
+  and every simulated network.
 - **The 13-node devnet's tail depends on machine load, not on this code.** 13 node processes,
   their miners and BLS checks share 8 cores, so other work on the laptop stretches the tail.
-  - This run's 13-node p99 was 793 ms, with 26 nullified views. Other processes used about 200%
-    CPU during it.
+  - This run's 13-node p99 was 300 ms, with no nullified views, while other processes used about
+    280% CPU. An earlier run under about 200% had a p99 of 793 ms and 26 nullified views.
   - An interleaved A/B of 13-node devnets against `c94184c`, the code before this session's
     liveness, job and ticket changes (three rounds each, `docs/results/ab_13node_load.json`), ran
     while other processes used about 410% CPU. The old code averaged 0.38 of a core per node and
@@ -137,28 +142,37 @@ are an input assumption, roughly half of typical public inter-region round-trip 
 - **Optimistic vote checking:** an interleaved A/B of 13-node devnets on a quiet machine
   (`scripts/ab_vote_check.sh`, two runs per side) moved each node's state-machine CPU from 0.43
   to 0.07 of a core and finality p99 from 443 to 338 ms (measured).
-- **Mining load:** with `--miner metal`, each node's miner thread used 1–4% of a core (devnet
-  ticket size, n = 512).
-- **Other latencies:** transaction submit-to-final was p50 333 ms (7 nodes) and 403 ms
-  (13 nodes). Dark finality, the jury seal on a checkpoint, was p50 439 ms (7 nodes) and
-  515 ms (13 nodes).
+- **Mining load:** with `--miner metal`, each node's miner thread used under 1% of a core and its
+  state machine about 6% (devnet ticket size, n = 512).
+- **Other latencies:** transaction submit-to-final was p50 332 ms (7 nodes) and 375 ms
+  (13 nodes). Dark finality, the jury seal on a checkpoint, was p50 431 ms (7 nodes) and
+  485 ms (13 nodes).
 - **Health:** zero height disagreements across nodes. Every routed job was either paid or still
-  inside its check window when the run ended: 45 of 47 paid (7 nodes) and 82 of 91 paid
-  (13 nodes), none failed.
+  inside its check window when the run ended: 46 of 47 paid (7 nodes) and 86 of 92 paid
+  (13 nodes), none failed, refunded or forfeited.
 
 ### Ticket verification cost (target about 1 ms, about 32 KB)
 
-| Params | Ticket bytes | p50 | p90 | p99 | Kind |
-|---|---|---|---|---|---|
-| design (n = 4096), new ticket format with the claimed fold | 33,558 | 224 µs | 241 µs | 256 µs | measured, one core, quiet machine (`m0_gpu_n4096.json`) |
-| devnet (n = 512) | 33,174 | 547 µs | — | 5.3 ms | measured under heavy load (`bench_verify.json`) |
-| design (n = 4096) | 33,558 | 464 µs | — | 504 µs | measured under heavy load (`bench_verify.json`) |
+One CPU core, quiet machine, 1,000 tickets per row (`bench_verify.json`), t = 64, r = 256,
+s = 288:
 
-Verification time tracks machine load. Under the same load, the code from before the claimed
-fold measured the same: 469–551 µs p50, interleaved with the new code's 463–545 µs. Quiet-machine
-medians have stayed between 196 and 283 µs, well under the 1 ms target. Light-client samples of
-historical tickets in the devnets, including the Merkle check, took 242–302 µs (7 nodes) and
-356–388 µs (13 nodes) each, at 33.4 KB on the wire.
+| Params | Ticket | Bytes | p50 | p90 | p99 |
+|---|---|---|---|---|---|
+| design (n = 4096) | job (inputs opened) | 33,566 | 202 µs | 208 µs | 221 µs |
+| design (n = 4096) | mined on beacon inputs (regenerated) | 156 | 245 µs | 249 µs | 259 µs |
+| design (n = 4096) | correction layer | 89 | 781 µs | 794 µs | 819 µs |
+| devnet (n = 512) | job | 33,182 | 201 µs | 208 µs | 217 µs |
+| devnet (n = 512) | mined on beacon inputs | 156 | 246 µs | 248 µs | 256 µs |
+| devnet (n = 512) | correction layer | 89 | 192 µs | 197 µs | 208 µs |
+
+- **Every kind meets the 1 ms target.** A mined ticket costs about 20% more CPU than a job's,
+  for expanding 32 KB of input from BLAKE3 instead of reading it, and is 215 times smaller.
+- **Correction tickets grow with n:** the verifier regenerates whole rows of A and columns of
+  B′, because the sparse factors gather across all n columns. They are 2s/(n + 2s) of a job's
+  multiply-adds (12% at n = 4096).
+- **Light-client samples** of historical tickets in the devnets were 249–412 bytes on the wire
+  with their Merkle path, against 33.4 KB before, and took 236–299 µs (7 nodes) and 208–392 µs
+  (13 nodes) to check.
 
 ### Light client, about 3 MB a year (target)
 
