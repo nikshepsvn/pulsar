@@ -6,6 +6,15 @@
 //! Orbit timing (the slow clock): when the first finalized block with a view in orbit k
 //! arrives, the ledger fixes beacon(k+1), committee(k+1) and target(k+1) from the state
 //! *before* that block. So tickets mined in orbit k−1 decide who votes in orbit k+1.
+//!
+//! Randomness: every block carries its proposer's VRF, and beacon(k+1) mixes the VRFs of
+//! all finalized blocks of orbit k−1. Nobody knows it before the last of those blocks
+//! exists, and that block's leader can only withhold it, not choose it.
+//!
+//! Routing runs on the checkpoint beat. A job posted in checkpoint c is routed at the start
+//! of checkpoint c+2 by a running hash of every block VRF so far, which by then includes
+//! blocks proposed after the job was final: neither its poster nor the leader that included
+//! it can predict its server.
 
 use crate::params::{ChainParams, Genesis};
 use crate::types::*;
@@ -108,8 +117,10 @@ pub struct Job {
     pub fee: u64,
     pub input_root: Hash,
     pub input_seed: u64,
-    pub posted_orbit: u64,
-    pub routed_orbit: u64,
+    pub posted_checkpoint: u64,
+    /// Block VRFs mixed into `vrf_chain` when the job landed (its own block's included).
+    pub posted_vrf_count: u64,
+    pub routed_checkpoint: u64,
     pub server: Option<ValidatorId>,
     pub status: JobStatus,
 }
@@ -136,6 +147,13 @@ pub struct Ledger {
     /// Orbits up to and including this one have their beacon/committee/target fixed.
     pub known_orbit: u64,
     pub beacons: BTreeMap<u64, Hash>,
+    /// Running hash of the VRF outputs of every finalized block, per orbit (beacons).
+    pub vrf_mix: BTreeMap<u64, Hash>,
+    /// Running hash of every finalized block's VRF output and how many it holds (routing).
+    pub vrf_chain: Hash,
+    pub vrf_count: u64,
+    /// Next checkpoint whose routing beat hasn't run yet.
+    pub next_beat: u64,
     pub committees: BTreeMap<u64, Committee>,
     pub targets: BTreeMap<u64, u64>,
     pub tickets_in_orbit: BTreeMap<u64, Vec<Hash>>,
@@ -174,6 +192,10 @@ impl Ledger {
             last_view: 0,
             known_orbit: 1,
             beacons: BTreeMap::new(),
+            vrf_mix: BTreeMap::new(),
+            vrf_chain: [0; 32],
+            vrf_count: 0,
+            next_beat: 0,
             committees: BTreeMap::new(),
             targets: BTreeMap::new(),
             tickets_in_orbit: BTreeMap::new(),
@@ -231,10 +253,22 @@ impl Ledger {
         let mut events = Vec::new();
         let orbit = self.orbit_of(block.header.view);
         while self.known_orbit <= orbit {
-            events.extend(self.start_orbit(self.known_orbit, &block.header.beacon_vrf));
+            events.extend(self.start_orbit(self.known_orbit));
         }
+        // Beats run before this block's VRF is mixed in, so a beat sees only earlier blocks.
+        let checkpoint = self.params.checkpoint_of(block.header.view);
+        while self.next_beat <= checkpoint {
+            events.extend(self.route_jobs(self.next_beat));
+            self.next_beat += 1;
+        }
+        // Added after the orbit starts so this block's VRF counts for its own orbit only.
+        let vrf = bls::vrf_output(&block.header.beacon_vrf);
+        let mix = self.vrf_mix.get(&orbit).copied().unwrap_or([0; 32]);
+        self.vrf_mix.insert(orbit, hash_of("pulsar v0 vrf mix", &[&mix, &vrf]));
+        self.vrf_chain = hash_of("pulsar v0 vrf chain", &[&self.vrf_chain, &vrf]);
+        self.vrf_count += 1;
         for tx in &block.txs {
-            match self.apply_tx(tx, orbit) {
+            match self.apply_tx(tx, orbit, checkpoint) {
                 Ok(mut ev) => events.append(&mut ev),
                 Err(reason) => events.push(LedgerEvent::TxRejected { reason }),
             }
@@ -245,13 +279,13 @@ impl Ledger {
     }
 
     /// First finalized block of orbit k seen: fix everything orbit k+1 needs.
-    fn start_orbit(&mut self, k: u64, trigger_vrf: &[u8; 96]) -> Vec<LedgerEvent> {
+    fn start_orbit(&mut self, k: u64) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
-        // The next beacon folds in the VRF of the block that opens orbit k (checked when the
-        // block was proposed). The VRF is unique, so its leader can't grind the beacon; it can
-        // only withhold the block and let the next leader's VRF count instead, which biases
-        // the beacon by about one choice per orbit. A threshold beacon would remove that.
-        let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], &bls::vrf_output(trigger_vrf)]);
+        // VRFs are checked when a block is proposed and are unique, so no leader can grind
+        // this; the last leader of orbit k−1 can withhold its block, about one bit of bias
+        // per orbit. A threshold beacon would remove that.
+        let mix = self.vrf_mix.get(&k.saturating_sub(1)).copied().unwrap_or([0; 32]);
+        let beacon_next = hash_of("pulsar v0 beacon", &[&self.beacons[&k], &mix]);
         self.beacons.insert(k + 1, beacon_next);
         let committee = self.build_committee(k + 1);
         let target = self.next_target(k);
@@ -266,7 +300,6 @@ impl Ledger {
         let closed = k.saturating_sub(1);
         let ids = self.tickets_in_orbit.get(&closed).cloned().unwrap_or_default();
         self.ticket_roots.insert(closed, ticket_root(&ids));
-        events.extend(self.route_jobs(k));
         self.known_orbit = k + 1;
         events
     }
@@ -281,24 +314,27 @@ impl Ledger {
         ((current as f64) * factor).min(u64::MAX as f64) as u64
     }
 
-    /// Jobs posted in orbit k−1 are routed with beacon(k+1), fixed only now, after they
-    /// were posted, so posters can't steer them. Overdue routed jobs are refunded.
-    fn route_jobs(&mut self, k: u64) -> Vec<LedgerEvent> {
+    /// Routing beat of checkpoint `c`: jobs posted two or more checkpoints ago, with at least
+    /// one later block VRF mixed in since, go to a gravity-weighted server of this orbit's
+    /// committee. The VRF chain requirement means an empty checkpoint delays routing instead
+    /// of making it predictable. Overdue routed jobs are refunded.
+    fn route_jobs(&mut self, c: u64) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
-        let beacon = self.beacons[&(k + 1)];
-        let committee = self.committees[&(k + 1)].clone();
-        let timeout = self.params.job_timeout_orbits;
+        let orbit = self.params.orbit_of(c * self.params.checkpoint_views);
+        let (Some(beacon), Some(committee)) = (self.beacons.get(&orbit).copied(), self.committees.get(&orbit).cloned()) else { return events };
+        let (chain, count) = (self.vrf_chain, self.vrf_count);
+        let timeout = self.params.job_timeout_checkpoints;
         let mut refunds = Vec::new();
         for job in self.jobs.values_mut() {
             match job.status {
-                JobStatus::Open if job.posted_orbit + 1 <= k => {
-                    let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &job.id]));
+                JobStatus::Open if job.posted_checkpoint + 2 <= c && job.posted_vrf_count < count => {
+                    let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &chain, &job.id]));
                     job.status = JobStatus::Routed(server);
                     job.server = Some(server);
-                    job.routed_orbit = k;
+                    job.routed_checkpoint = c;
                     events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
                 }
-                JobStatus::Routed(_) if job.routed_orbit + timeout <= k => {
+                JobStatus::Routed(_) if job.routed_checkpoint + timeout <= c => {
                     job.status = JobStatus::Refunded;
                     refunds.push((job.poster, job.fee, job.id));
                 }
@@ -312,12 +348,12 @@ impl Ledger {
         events
     }
 
-    fn apply_tx(&mut self, tx: &Tx, orbit: u64) -> Result<Vec<LedgerEvent>, String> {
+    fn apply_tx(&mut self, tx: &Tx, orbit: u64, checkpoint: u64) -> Result<Vec<LedgerEvent>, String> {
         match tx {
             Tx::Transfer { from, to, amount, nonce, sig } => self.transfer(*from, *to, *amount, *nonce, sig),
             Tx::Ticket { miner, bytes } => Ok(vec![self.ticket(*miner, bytes, orbit)]),
             Tx::JobPost { poster, nonce, model, fee, input_root, input_seed, sig } => {
-                self.job_post(*poster, *nonce, *model, *fee, input_root, *input_seed, sig, orbit)
+                self.job_post(*poster, *nonce, *model, *fee, input_root, *input_seed, sig, checkpoint)
             }
             Tx::JobResult { job, server, output_root, ticket, sig } => self.job_result(job, *server, output_root, ticket, sig),
             Tx::Seal(seal) => self.seal(seal, orbit),
@@ -376,7 +412,7 @@ impl Ledger {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn job_post(&mut self, poster: AccountId, nonce: u64, model: u32, fee: u64, input_root: &Hash, input_seed: u64, sig: &[u8; 96], orbit: u64) -> Result<Vec<LedgerEvent>, String> {
+    fn job_post(&mut self, poster: AccountId, nonce: u64, model: u32, fee: u64, input_root: &Hash, input_seed: u64, sig: &[u8; 96], checkpoint: u64) -> Result<Vec<LedgerEvent>, String> {
         let acct = self.accounts.get(poster as usize).ok_or("unknown poster")?;
         if (model as usize) >= self.models.len() {
             return Err("model not whitelisted".into());
@@ -390,7 +426,7 @@ impl Ledger {
         let id = job_id(poster, nonce, input_root);
         self.accounts[poster as usize].balance -= fee;
         self.accounts[poster as usize].nonce += 1;
-        self.jobs.insert(id, Job { id, poster, model, fee, input_root: *input_root, input_seed, posted_orbit: orbit, routed_orbit: 0, server: None, status: JobStatus::Open });
+        self.jobs.insert(id, Job { id, poster, model, fee, input_root: *input_root, input_seed, posted_checkpoint: checkpoint, posted_vrf_count: self.vrf_count, routed_checkpoint: 0, server: None, status: JobStatus::Open });
         Ok(vec![])
     }
 

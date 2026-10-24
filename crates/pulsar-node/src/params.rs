@@ -30,8 +30,9 @@ pub struct ChainParams {
     /// Fraction of a job fee burned (β) and the bonus paid to a routed server.
     pub fee_burn: f64,
     pub job_bonus: u64,
-    /// Orbits a routed job may stay open before the fee is refunded.
-    pub job_timeout_orbits: u64,
+    /// Checkpoints a routed job may stay open before the fee is refunded. Jobs are routed
+    /// on the checkpoint beat, not the orbit clock, so a job waits seconds, not an orbit.
+    pub job_timeout_checkpoints: u64,
     pub view_timeout_ms: u64,
     pub min_block_ms: u64,
     pub max_txs_per_block: usize,
@@ -53,7 +54,7 @@ impl ChainParams {
             jury_quorum_frac: 0.66,
             fee_burn: 0.10,
             job_bonus: 50,
-            job_timeout_orbits: 2,
+            job_timeout_checkpoints: 10,
             view_timeout_ms: 1_500,
             min_block_ms: 150,
             max_txs_per_block: 400,

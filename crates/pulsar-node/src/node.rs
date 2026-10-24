@@ -339,7 +339,7 @@ impl Node {
         let height = parent.header.height + 1;
         let orbit = self.params.orbit_of(v);
         let Some(beacon) = self.ledger.beacon(orbit) else { return };
-        let beacon_vrf = self.ident.key.sign(&beacon_vrf_message(orbit, &beacon));
+        let beacon_vrf = self.ident.key.sign(&beacon_vrf_message(orbit, v, &beacon));
         let pending: HashSet<Hash> = self.unfinalized_tx_hashes();
         let txs: Vec<Tx> = self
             .mempool
@@ -412,7 +412,7 @@ impl Node {
         }
         let pk = &self.committee(v).unwrap().members[self.committee(v).unwrap().index_of(leader).unwrap()].pk;
         let orbit = self.params.orbit_of(v);
-        let beacon_ok = self.ledger.beacon(orbit).map(|b| bls::verify(pk, &beacon_vrf_message(orbit, &b), &block.header.beacon_vrf)).unwrap_or(false);
+        let beacon_ok = self.ledger.beacon(orbit).map(|b| bls::verify(pk, &beacon_vrf_message(orbit, v, &b), &block.header.beacon_vrf)).unwrap_or(false);
         if !beacon_ok || !bls::verify(pk, &hash, &sig) {
             return;
         }

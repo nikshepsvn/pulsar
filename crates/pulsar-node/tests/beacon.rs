@@ -34,28 +34,37 @@ fn a_proposal_with_a_wrong_beacon_vrf_gets_no_vote() {
     // Correctly signed header, but its VRF signs another orbit's beacon: a ground beacon.
     let key = identity(leader as u16).key;
     let mut forged = block.clone();
-    forged.header.beacon_vrf = key.sign(&beacon_vrf_message(7, &[0; 32]));
+    forged.header.beacon_vrf = key.sign(&beacon_vrf_message(7, 1, &[0; 32]));
     let forged_sig = key.sign(&forged.header.hash());
     assert!(!notarizes(&nodes[voter].on_message(at + 1, Msg::Propose { block: forged, sig: forged_sig })));
     assert!(notarizes(&nodes[voter].on_message(at + 2, Msg::Propose { block, sig })));
 }
 
 #[test]
-fn the_next_beacon_depends_on_the_vrf_not_on_block_contents() {
+fn the_next_beacon_mixes_last_orbits_vrfs_and_ignores_block_contents() {
     let g = devnet_genesis(ChainParams::devnet(), 4, 2, |_| 10_000);
-    let orbit = 1;
-    let beacon = Ledger::genesis(&g).beacon(orbit).unwrap();
-    let block = |proposer: u16, time_ms: u64| {
-        let beacon_vrf = identity(proposer).key.sign(&beacon_vrf_message(orbit, &beacon));
-        let header = Header { height: 1, view: g.params.orbit_views, parent: [0; 32], parent_view: 0, proposer, tx_root: [0; 32], time_ms, beacon_vrf };
+    let b0 = Ledger::genesis(&g).beacon(0).unwrap();
+    let b1 = Ledger::genesis(&g).beacon(1).unwrap();
+    let block = |proposer: u16, view: u64, beacon: Hash, time_ms: u64| {
+        let orbit = g.params.orbit_of(view);
+        let beacon_vrf = identity(proposer).key.sign(&beacon_vrf_message(orbit, view, &beacon));
+        let header = Header { height: view, view, parent: [0; 32], parent_view: 0, proposer, tx_root: [0; 32], time_ms, beacon_vrf };
         Block { header, txs: vec![] }
     };
-    let next = |b: &Block| {
+    // Orbit 0's blocks fix beacon(2), which the ledger derives when orbit 1's first block lands.
+    let beacon2 = |orbit0: &[Block], opener: u16| {
         let mut l = Ledger::genesis(&g);
-        l.apply_block(b);
-        l.beacon(orbit + 1).unwrap()
+        orbit0.iter().for_each(|b| {
+            l.apply_block(b);
+        });
+        l.apply_block(&block(opener, g.params.orbit_views, b1, 9_999));
+        l.beacon(2).unwrap()
     };
-    // Changing the block (here its timestamp) is free for a leader; it no longer moves the beacon.
-    assert_eq!(next(&block(2, 1_000)), next(&block(2, 1_001)));
-    assert_ne!(next(&block(2, 1_000)), next(&block(3, 1_000)), "another leader's VRF gives another beacon");
+    let base = beacon2(&[block(1, 5, b0, 100), block(2, 6, b0, 200)], 3);
+    // Changing a block (here a timestamp) is free for a leader; it doesn't move the beacon.
+    assert_eq!(base, beacon2(&[block(1, 5, b0, 100), block(2, 6, b0, 201)], 3));
+    // Nor does the leader that opens the new orbit get a say: it is already fixed.
+    assert_eq!(base, beacon2(&[block(1, 5, b0, 100), block(2, 6, b0, 200)], 0));
+    // Every earlier block's VRF counts, not only the last one.
+    assert_ne!(base, beacon2(&[block(0, 5, b0, 100), block(2, 6, b0, 200)], 3));
 }

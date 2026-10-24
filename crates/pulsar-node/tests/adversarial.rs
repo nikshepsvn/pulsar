@@ -56,4 +56,10 @@ fn routed_jobs_settle_with_burn() {
     println!("settled {} burned {} jobs {}", r.jobs_settled, l.burned, l.jobs.len());
     assert!(r.jobs_settled > 0);
     assert!(l.burned > 0);
+    // Routing waits two checkpoints and at least one block VRF after the post.
+    let routed: Vec<_> = l.jobs.values().filter(|j| j.server.is_some()).collect();
+    assert!(routed.iter().all(|j| j.routed_checkpoint >= j.posted_checkpoint + 2));
+    let wait: Vec<u64> = routed.iter().map(|j| j.routed_checkpoint - j.posted_checkpoint).collect();
+    println!("checkpoints from post to route: {wait:?}");
+    assert!(wait.iter().all(|w| *w <= 3), "routing should take two checkpoints, not an orbit");
 }
