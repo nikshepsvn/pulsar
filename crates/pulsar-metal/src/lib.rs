@@ -26,6 +26,8 @@ struct Dims {
 struct Fuse {
     k: u32,
     flush: u32,
+    /// 0: one unticketed correction. Otherwise s: two ticketed layers (Construction T).
+    layer: u32,
 }
 
 #[repr(C)]
@@ -48,6 +50,8 @@ pub struct GpuMiner {
     gather_left: ComputePipelineState,
     widen_left: ComputePipelineState,
     widen_right: ComputePipelineState,
+    pi_left: ComputePipelineState,
+    pi_right: ComputePipelineState,
 }
 
 /// Output of mining one job on the GPU.
@@ -63,8 +67,13 @@ pub struct GpuRun {
     /// Building the correction factors L and R on the GPU (zero unless the useful product
     /// was asked for).
     pub correction_prep_time: Duration,
-    /// Part of `correction_prep_time` spent on the CPU (inverse index lists only).
+    /// Part of `correction_prep_time` spent on the CPU: inverse index lists, and for the
+    /// telescoped modes also committing X_A and Y_B to draw the second seed and Π.
     pub correction_cpu_time: Duration,
+    /// Telescoped modes: scores of the correction layers, laid out [i][j][layer], and the
+    /// second seed they hash under.
+    pub correction_scores: Vec<u64>,
+    pub seed2: Option<[u8; 32]>,
 }
 
 /// What the miner should produce besides tickets.
@@ -76,6 +85,12 @@ pub enum Output {
     NoisyProduct,
     /// Tickets and the useful product A·B (noise removed).
     UsefulProduct,
+    /// Construction T: the correction is two more ticketed layers and A·B is the
+    /// accumulator. Needs s to be a multiple of 32.
+    Telescoped,
+    /// Construction T computing only the first correction layer: what a miner that already
+    /// knows its product (A = 0) does, deriving the other layer for free. Timing only.
+    TelescopedSkipLast,
 }
 
 fn dims(p: &SliceParams) -> Dims {
@@ -120,6 +135,8 @@ impl GpuMiner {
             gather_left: pipeline("gather_left")?,
             widen_left: pipeline("widen_left")?,
             widen_right: pipeline("widen_right")?,
+            pi_left: pipeline("pi_left")?,
+            pi_right: pipeline("pi_right")?,
             queue: device.new_command_queue(),
             device,
         })
@@ -197,14 +214,21 @@ impl GpuMiner {
             }
         });
 
-        let (correction, correction_prep_time, correction_cpu_time) = if output == Output::UsefulProduct {
-            let (l, r, fuse, prep, cpu) = self.correction(job, &a, &bp)?;
-            (Some((l, r, fuse)), prep, cpu)
+        let telescoped = matches!(output, Output::Telescoped | Output::TelescopedSkipLast);
+        let (correction, correction_prep_time, correction_cpu_time, seed2) = if output == Output::UsefulProduct || telescoped {
+            let (l, r, mut fuse, prep, cpu, seed2) = self.correction(job, &a, &bp, telescoped)?;
+            if output == Output::TelescopedSkipLast {
+                fuse.k = fuse.layer;
+            }
+            (Some((l, r, fuse)), prep, cpu, seed2)
         } else {
-            (None, Duration::ZERO, Duration::ZERO)
+            (None, Duration::ZERO, Duration::ZERO, None)
         };
+        let seed2_words: Vec<u32> = seed2.unwrap_or([0; 32]).chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let nb = n / BLOCK;
+        let cscores = self.buffer(if telescoped { nb * nb * 2 * 8 } else { 8 });
         let unused = self.buffer(16);
-        let off = Fuse { k: 0, flush: 1 };
+        let off = Fuse { k: 0, flush: 1, layer: 0 };
         let (l_buf, r_buf, fuse) = match &correction {
             Some((l, r, f)) => (l, r, *f),
             None => (&unused, &unused, off),
@@ -222,6 +246,8 @@ impl GpuMiner {
             enc.set_buffer(7, Some(l_buf), 0);
             enc.set_buffer(8, Some(r_buf), 0);
             enc.set_bytes(9, std::mem::size_of::<Fuse>() as u64, &fuse as *const Fuse as *const c_void);
+            enc.set_bytes(10, 32, seed2_words.as_ptr() as *const c_void);
+            enc.set_buffer(11, Some(&cscores), 0);
             let nb = (n / BLOCK) as u64;
             enc.dispatch_thread_groups(MTLSize::new(nb, nb, 1), MTLSize::new(THREADS, 1, 1));
         });
@@ -231,7 +257,13 @@ impl GpuMiner {
         let product_out = want_product.then(|| unsafe {
             std::slice::from_raw_parts(product.contents() as *const i32, n * n).to_vec()
         });
-        Ok(GpuRun { scores: scores_out, product: product_out, noise_time, mine_time, correction_prep_time, correction_cpu_time })
+        let correction_scores = if output == Output::Telescoped {
+            let w = unsafe { std::slice::from_raw_parts(cscores.contents() as *const u32, nb * nb * 4) };
+            w.chunks_exact(2).map(|w| (w[0] as u64) | ((w[1] as u64) << 32)).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(GpuRun { scores: scores_out, product: product_out, noise_time, mine_time, correction_prep_time, correction_cpu_time, correction_scores, seed2 })
     }
 
     /// Build L = [A·F_L | E_L] (n × k) and R = [F_R ; E_R·B'] (k × n) on the GPU, so that
@@ -239,16 +271,21 @@ impl GpuMiner {
     /// the kernel may sum in float before moving to int32, from this job's actual bounds,
     /// so the correction is exact for any input in range, not just typical ones.
     #[allow(clippy::type_complexity)]
-    fn correction(&self, job: &MinerJob, a: &Buffer, bp: &Buffer) -> Result<(Buffer, Buffer, Fuse, Duration, Duration), String> {
+    fn correction(&self, job: &MinerJob, a: &Buffer, bp: &Buffer, telescoped: bool) -> Result<(Buffer, Buffer, Fuse, Duration, Duration, Option<[u8; 32]>), String> {
         let p = &job.params;
         let (n, s) = (p.n, p.s);
+        if telescoped && s % 32 != 0 {
+            return Err(format!("telescoped layers need s a multiple of 32, got {s}"));
+        }
         let k = round_up(2 * s, 32);
         let t0 = Instant::now();
         let (f_off, f_idx) = inverse_lists(&job.noise.f_plus, &job.noise.f_minus, s);
         let (e_off, e_idx) = inverse_lists(&job.noise.e_plus, &job.noise.e_minus, s);
         let widest = |off: &[u32]| off.windows(2).map(|w| w[1] - w[0]).max().unwrap_or(0) as u64;
-        // |A| ≤ 64 and |B'| ≤ 128 (i8), dense noise factors |·| ≤ 32.
-        let max_term = 32 * (64 * widest(&f_off)).max(128 * widest(&e_off));
+        // |A| ≤ 64 and |B'| ≤ 128 (i8), dense noise factors |·| ≤ 32; telescoped, Π adds one
+        // more noise entry (≤ 32) to every X₁ and W₂ entry.
+        let pi_term = if telescoped { 32 } else { 0 };
+        let max_term = 32 * (64 * widest(&f_off) + pi_term).max(128 * widest(&e_off) + pi_term);
         let flush = ((1u64 << 24) / (max_term.max(1) * 32)) as u32;
         if flush == 0 {
             return Err(format!("correction terms up to {max_term} can't be summed exactly in float32"));
@@ -287,7 +324,37 @@ impl GpuMiner {
             enc.set_bytes(2, rect_len, rect_ptr);
             enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (k as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
         });
-        Ok((l, r, Fuse { k: k as u32, flush }, t0.elapsed(), cpu_time))
+        if !telescoped {
+            return Ok((l, r, Fuse { k: k as u32, flush, layer: 0 }, t0.elapsed(), cpu_time, None));
+        }
+        // Commit X_A = L[:, 0..s] and Y_B = R[s..2s, :] to draw the second seed, then Π.
+        let t1 = Instant::now();
+        let lf = unsafe { std::slice::from_raw_parts(l.contents() as *const f32, n * k) };
+        let rf = unsafe { std::slice::from_raw_parts(r.contents() as *const f32, k * n) };
+        let xa: Vec<i32> = (0..n * s).map(|e| lf[(e / s) * k + e % s] as i32).collect();
+        let yb: Vec<i32> = rf[s * n..2 * s * n].iter().map(|&v| v as i32).collect();
+        let (root_x, root_y) = pulsar_core::telescoped::commit_gathers(&xa, &yb, p);
+        let seed2 = pulsar_core::telescoped::derive_seed2(&job.seed, &root_x, &root_y);
+        let pi = pulsar_core::telescoped::pi_permutation(&seed2, s);
+        let mut inv = vec![0u16; s];
+        pi.iter().enumerate().for_each(|(q, &v)| inv[v as usize] = q as u16);
+        let cpu_time = cpu_time + t1.elapsed();
+        let (pi_b, inv_b) = (self.buffer_from(&pi), self.buffer_from(&inv));
+        self.run(|enc| {
+            enc.set_compute_pipeline_state(&self.pi_left);
+            for (idx, buf) in [&el_b, &pi_b, &l].into_iter().enumerate() {
+                enc.set_buffer(idx as u64, Some(buf), 0);
+            }
+            enc.set_bytes(3, rect_len, rect_ptr);
+            enc.dispatch_thread_groups(MTLSize::new((s as u64).div_ceil(32), n as u64 / 8, 1), MTLSize::new(32, 8, 1));
+            enc.set_compute_pipeline_state(&self.pi_right);
+            for (idx, buf) in [&frt_b, &inv_b, &r].into_iter().enumerate() {
+                enc.set_buffer(idx as u64, Some(buf), 0);
+            }
+            enc.set_bytes(3, rect_len, rect_ptr);
+            enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (s as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
+        });
+        Ok((l, r, Fuse { k: k as u32, flush, layer: s as u32 }, t0.elapsed(), cpu_time, Some(seed2)))
     }
 
     /// Plain float32 GEMM of two i8 matrices with the same tiling: the useful-work baseline.
@@ -357,6 +424,29 @@ mod tests {
             for y in [0usize, 1, 63, 64, 200, 511] {
                 let want: i32 = (0..512).map(|k| job.a[x * 512 + k] as i32 * job.b[k * 512 + y] as i32).sum();
                 assert_eq!(ab[x * 512 + y], want, "A·B mismatch at ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn telescoped_layers_match_the_cpu_reference_and_sum_to_a_b() {
+        // Construction T: every multiply-add is ticketed, and A·B is the accumulator.
+        let miner = GpuMiner::new().expect("metal device");
+        let p = SliceParams { n: 512, t: 64, r: 128, s: 160, noise: NoiseKind::PermPath };
+        for (a, b) in [(sample_matrix(512, 1), sample_matrix(512, 2)), (vec![-64i8; 512 * 512], vec![63i8; 512 * 512])] {
+            let job = MinerJob::new(p, [7; 32], [8; 32], a.clone(), b.clone());
+            let run = miner.mine_job(&job, Output::Telescoped).unwrap();
+            let tel = pulsar_core::telescoped::telescope(&job);
+            assert_eq!(run.seed2, Some(tel.seed2), "second seed from the committed gathers");
+            assert_eq!(run.correction_scores, pulsar_core::telescoped::correction_scores(&job, &tel));
+            let (ap, bp) = job.noisy_inputs();
+            assert_eq!(run.scores, all_scores(&ap, &bp, &job.seed, &p));
+            let ab = run.product.unwrap();
+            for x in [0usize, 63, 64, 300, 511] {
+                for y in [0usize, 1, 64, 200, 511] {
+                    let want: i32 = (0..512).map(|k| a[x * 512 + k] as i32 * b[k * 512 + y] as i32).sum();
+                    assert_eq!(ab[x * 512 + y], want, "A·B mismatch at ({x},{y})");
+                }
             }
         }
     }

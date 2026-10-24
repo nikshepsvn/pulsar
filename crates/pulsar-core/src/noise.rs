@@ -38,7 +38,7 @@ pub fn fr_col(seed: &Hash32, s: usize, y: usize) -> Vec<i8> {
     dense_vector(seed, b"FR", y, s)
 }
 
-fn permutation(seed: &Hash32, label: &[u8], index: usize, s: usize) -> Vec<u16> {
+pub(crate) fn permutation(seed: &Hash32, label: &[u8], index: usize, s: usize) -> Vec<u16> {
     let rnd = u32_stream(seed, label, index as u64, s);
     let mut perm: Vec<u16> = (0..s as u16).collect();
     for i in (1..s).rev() {

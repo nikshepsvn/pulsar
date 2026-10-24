@@ -7,6 +7,7 @@ pub mod mine_cpu;
 pub mod noise;
 pub mod params;
 pub mod slice;
+pub mod telescoped;
 pub mod ticket;
 
 pub use hash::Hash32;
