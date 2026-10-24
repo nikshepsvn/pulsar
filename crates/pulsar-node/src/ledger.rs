@@ -33,10 +33,8 @@ use crate::types::*;
 use crate::freivalds;
 use pulsar_core::matrix::sample_matrix;
 use pulsar_core::merkle::{leaf_hash, verify_path_exact, MerkleTree};
-use pulsar_core::matrix::{commit_a, commit_b};
 use pulsar_core::telescoped::{verify_corr, CorrTicket};
-use pulsar_core::ticket::{fallback_inputs, verify, Ticket};
-use std::cell::RefCell;
+use pulsar_core::ticket::{fallback_ids, verify, Ticket};
 use pulsar_crypto::bls::{self, PkBytes};
 use pulsar_crypto::line::{id_commitment, message_x, unmask, verify_opening};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -205,10 +203,6 @@ pub enum LedgerEvent {
     TxRejected { reason: String },
 }
 
-/// Fallback nonces a miner may use per beacon: each new one costs validators one commitment of
-/// the expanded inputs, so the range is bounded.
-pub const MAX_FALLBACK_NONCE: u64 = 1 << 20;
-
 pub struct Ledger {
     pub params: ChainParams,
     pub validators: Vec<ValidatorState>,
@@ -241,8 +235,6 @@ pub struct Ledger {
     pub ticket_roots: BTreeMap<u64, Hash>,
     pub ticket_bytes: HashMap<Hash, Vec<u8>>,
     pub seen_tickets: HashSet<Hash>,
-    /// Merkle roots of the fallback inputs by (beacon, miner, nonce), computed on first use.
-    fallback_roots: RefCell<HashMap<(Hash, Hash, u64), (Hash, Hash)>>,
     pub jobs: BTreeMap<Hash, Job>,
     pub seals: HashMap<Hash, Seal>,
     pub burned: u64,
@@ -293,7 +285,6 @@ impl Ledger {
             ticket_roots: BTreeMap::new(),
             ticket_bytes: HashMap::new(),
             seen_tickets: HashSet::new(),
-            fallback_roots: RefCell::new(HashMap::new()),
             jobs: BTreeMap::new(),
             seals: HashMap::new(),
             burned: 0,
@@ -672,7 +663,10 @@ impl Ledger {
     /// relayed nor included (they would make validators run the lottery for the sender).
     pub fn check_ticket(&self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> Result<Hash, String> {
         let t = Ticket::from_bytes(bytes, &self.params.slice).ok_or("malformed")?;
-        let target = self.ticket_context(miner, &t.miner, &t.beacon, &t.root_a, &t.root_b, t.nonce, orbit)?;
+        let target = self.ticket_context(miner, &t.miner, &t.beacon, orbit)?;
+        if !self.inputs_bound(miner, &t) {
+            return Err("inputs not bound to a job or the beacon".into());
+        }
         let id = t.id();
         if self.seen_tickets.contains(&id) {
             return Err("duplicate".into());
@@ -681,11 +675,15 @@ impl Ledger {
         Ok(id)
     }
 
-    /// The same for a correction-layer ticket (Construction T).
+    /// The same for a correction-layer ticket (Construction T). These exist only on fallback
+    /// inputs, which the ticket names by (beacon, miner, nonce) and the verifier regenerates.
     pub fn check_corr_ticket(&self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> Result<Hash, String> {
         let p = self.params.slice;
-        let t = CorrTicket::from_bytes(bytes, &p).ok_or("malformed")?;
-        let target = self.ticket_context(miner, &t.miner, &t.beacon, &t.root_a, &t.root_b, t.nonce, orbit)?;
+        let t = CorrTicket::from_bytes(bytes).ok_or("malformed")?;
+        let target = self.ticket_context(miner, &t.miner, &t.beacon, orbit)?;
+        if t.nonce == 0 {
+            return Err("correction tickets need fallback inputs".into());
+        }
         let id = t.id(&p);
         if self.seen_tickets.contains(&id) {
             return Err("duplicate".into());
@@ -695,8 +693,7 @@ impl Ledger {
     }
 
     /// Checks shared by both kinds of ticket; returns the target of the ticket's beacon orbit.
-    #[allow(clippy::too_many_arguments)]
-    fn ticket_context(&self, miner: ValidatorId, miner_id: &Hash, beacon: &Hash, root_a: &Hash, root_b: &Hash, nonce: u64, orbit: u64) -> Result<u64, String> {
+    fn ticket_context(&self, miner: ValidatorId, miner_id: &Hash, beacon: &Hash, orbit: u64) -> Result<u64, String> {
         let val = self.validators.get(miner as usize).ok_or("unknown miner")?;
         if val.slashed {
             return Err("miner slashed".into());
@@ -706,37 +703,19 @@ impl Ledger {
         }
         // Tickets may use this orbit's beacon or the previous one (in-flight at the boundary).
         let beacon_orbit = [orbit, orbit.saturating_sub(1)].into_iter().find(|o| self.beacons.get(o) == Some(beacon)).ok_or("stale or unknown beacon")?;
-        if !self.inputs_bound(miner, miner_id, beacon, root_a, root_b, nonce) {
-            return Err("inputs not bound to a job or the beacon".into());
-        }
         Ok(self.targets.get(&beacon_orbit).copied().unwrap_or(self.params.initial_target))
     }
 
     /// Miners don't choose their inputs (research/useful-gap.md §5): a ticket's roots are a
-    /// job routed to this miner (the model's weights and the posted input) or the fallback
-    /// inputs the beacon expands for this miner and nonce. A miner that knew its product could
-    /// otherwise derive one layer's tickets from the others without computing it.
-    #[allow(clippy::too_many_arguments)]
-    fn inputs_bound(&self, miner: ValidatorId, miner_id: &Hash, beacon: &Hash, root_a: &Hash, root_b: &Hash, nonce: u64) -> bool {
+    /// job routed to this miner (the model's weights and the posted input) or identifiers of
+    /// the fallback inputs the beacon expands for this miner and nonce. A miner that knew its
+    /// product could otherwise derive one layer's tickets from the others without computing it.
+    fn inputs_bound(&self, miner: ValidatorId, t: &Ticket) -> bool {
+        if t.nonce != 0 {
+            return fallback_ids(&t.beacon, &t.miner, t.nonce) == (t.root_a, t.root_b);
+        }
         let live = |st: JobStatus| matches!(st, JobStatus::Routed(_) | JobStatus::Committed(_) | JobStatus::Challenged(_) | JobStatus::Opened(_));
-        let job = self.jobs.values().any(|j| j.server == Some(miner) && live(j.status) && self.models[j.model as usize] == *root_a && j.input_root == *root_b);
-        job || (nonce < MAX_FALLBACK_NONCE && self.fallback_roots_for(beacon, miner_id, nonce) == (*root_a, *root_b))
-    }
-
-    fn fallback_roots_for(&self, beacon: &Hash, miner_id: &Hash, nonce: u64) -> (Hash, Hash) {
-        let key = (*beacon, *miner_id, nonce);
-        if let Some(r) = self.fallback_roots.borrow().get(&key) {
-            return *r;
-        }
-        let p = self.params.slice;
-        let (a, b) = fallback_inputs(beacon, miner_id, nonce, p.n);
-        let roots = (commit_a(&a, &p).root(), commit_b(&b, &p).root());
-        let mut cache = self.fallback_roots.borrow_mut();
-        if cache.len() >= 100_000 {
-            cache.clear();
-        }
-        cache.insert(key, roots);
-        roots
+        self.jobs.values().any(|j| j.server == Some(miner) && live(j.status) && self.models[j.model as usize] == t.root_a && j.input_root == t.root_b)
     }
 
     fn ticket(&mut self, miner: ValidatorId, bytes: &[u8], orbit: u64, corr: bool) -> LedgerEvent {

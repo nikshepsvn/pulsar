@@ -160,7 +160,7 @@ impl LightClient {
         let Some(id) = ticket_id(bytes, p) else { return false };
         let valid = match Ticket::from_bytes(bytes, p) {
             Some(t) => verify(&t, p, u64::MAX).is_ok(),
-            None => CorrTicket::from_bytes(bytes, p).is_some_and(|t| verify_corr(&t, p, u64::MAX).is_ok()),
+            None => CorrTicket::from_bytes(bytes).is_some_and(|t| verify_corr(&t, p, u64::MAX).is_ok()),
         };
         verify_path_exact(root, &leaf_hash(&id), index, path, count) && valid
     }
@@ -169,7 +169,7 @@ impl LightClient {
 /// Id of a stored ticket of either kind (a main slice or a correction layer). Each format checks
 /// its exact length, so at most one parses.
 pub fn ticket_id(bytes: &[u8], p: &SliceParams) -> Option<Hash> {
-    Ticket::from_bytes(bytes, p).map(|t| t.id()).or_else(|| CorrTicket::from_bytes(bytes, p).map(|t| t.id(p)))
+    Ticket::from_bytes(bytes, p).map(|t| t.id()).or_else(|| CorrTicket::from_bytes(bytes).map(|t| t.id(p)))
 }
 
 /// Server side: the handoff certificate for `orbit` from the votes collected so far, if

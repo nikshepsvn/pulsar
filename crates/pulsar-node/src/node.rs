@@ -160,7 +160,8 @@ pub struct Node {
 
 /// Winning tickets of one mined job: main chunks from `main` ([i][j][l] scores) and, when
 /// given, both correction layers ([i][j][layer] scores) of Construction T, whose target scales
-/// with their depth. The correction's gather blocks are built only if one of its slices won.
+/// with their depth. The correction layers are rebuilt only if one of their slices won, and
+/// only fallback jobs have them ticketed: a verifier can't regenerate a job's inputs.
 pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64], corr: Option<&[u64]>) -> Vec<Tx> {
     let p = job.params;
     let (nb, nc) = (p.row_blocks(), p.chunks());
@@ -171,6 +172,7 @@ pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64],
         .map(|(k, _)| Tx::Ticket { miner: id, bytes: job.ticket((k / (nb * nc)) as u32, ((k / nc) % nb) as u32, (k % nc) as u32).to_bytes() })
         .collect();
     let corr_target = pulsar_core::telescoped::layer_target(target, &p);
+    let corr = corr.filter(|_| job.nonce != 0);
     let winners: Vec<usize> = corr.unwrap_or(&[]).iter().enumerate().filter(|(_, s)| **s < corr_target).map(|(k, _)| k).collect();
     if !winners.is_empty() {
         let tel = pulsar_core::telescoped::telescope(job);
@@ -1034,7 +1036,7 @@ impl Node {
         let a = model_weights(job.model, &p);
         let beacon = self.ledger.beacon(self.ledger.known_orbit).unwrap_or([0; 32]);
         let mj = MinerJob::new(p, beacon, self.ident.miner_id, a, b);
-        if mj.tree_b.root() != job.input_root {
+        if mj.root_b != job.input_root {
             return; // input doesn't match its commitment: can't serve, the fee will refund
         }
         let ticket = mj.ticket(0, 0, 0).to_bytes();

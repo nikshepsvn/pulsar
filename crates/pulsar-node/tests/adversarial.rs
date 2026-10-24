@@ -135,7 +135,7 @@ fn the_correction_is_mined_on_beacon_inputs_and_chosen_inputs_win_nothing() {
     let l = &sim.nodes[0].ledger;
     let p = l.params.slice;
     let main = l.ticket_bytes.values().filter(|b| Ticket::from_bytes(b, &p).is_some()).count();
-    let corr = l.ticket_bytes.values().filter(|b| CorrTicket::from_bytes(b, &p).is_some()).count();
+    let corr = l.ticket_bytes.values().filter(|b| CorrTicket::from_bytes(b).is_some()).count();
     println!("accepted: {main} main, {corr} correction (depth ratio 2s/n = {:.2})", 2.0 * p.s as f64 / p.n as f64);
     assert!(main > 0 && corr > 0, "both kinds of work win tickets");
     assert_eq!(main + corr, r.tickets_accepted);

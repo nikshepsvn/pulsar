@@ -295,10 +295,17 @@ impl GpuMiner {
         if flush == 0 {
             return Err(format!("correction terms up to {max_term} can't be summed exactly in float32"));
         }
+        // Inputs are bound before the seed exists, so Π comes from the seed alone and the
+        // whole correction runs in one command buffer, with no readback.
+        let seed2 = telescoped.then(|| pulsar_core::telescoped::derive_seed2(&job.seed));
+        let pi = seed2.map(|s2| pulsar_core::telescoped::pi_permutation(&s2, s)).unwrap_or_default();
+        let mut inv = vec![0u16; pi.len()];
+        pi.iter().enumerate().for_each(|(q, &v)| inv[v as usize] = q as u16);
         let cpu_time = t0.elapsed();
         let (f_off_b, f_idx_b) = (self.buffer_from(&f_off), self.buffer_from(&f_idx));
         let (e_off_b, e_idx_b) = (self.buffer_from(&e_off), self.buffer_from(&e_idx));
         let (el_b, frt_b) = (self.buffer_from(&job.noise.el), self.buffer_from(&job.noise.fr_t));
+        let pi_bufs = telescoped.then(|| (self.buffer_from(&pi), self.buffer_from(&inv)));
         let l = self.buffer(n * k * 2);
         let r = self.buffer(k * n * 2);
         let rect = Rect { m: n as u32, k: s as u32, n: n as u32, sp: k as u32 };
@@ -328,38 +335,22 @@ impl GpuMiner {
             enc.set_buffer(1, Some(&r), 0);
             enc.set_bytes(2, rect_len, rect_ptr);
             enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (k as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
-        });
-        if !telescoped {
-            return Ok((l, r, Fuse { k: k as u32, flush, layer: 0 }, t0.elapsed(), cpu_time, None));
-        }
-        // Commit X_A = L[:, 0..s] and Y_B = R[s..2s, :] to draw the second seed, then Π.
-        let t1 = Instant::now();
-        let lf = unsafe { std::slice::from_raw_parts(l.contents() as *const i16, n * k) };
-        let rf = unsafe { std::slice::from_raw_parts(r.contents() as *const i16, k * n) };
-        let xa: Vec<i32> = (0..n * s).map(|e| lf[(e / s) * k + e % s] as i32).collect();
-        let yb: Vec<i32> = rf[s * n..2 * s * n].iter().map(|&v| v as i32).collect();
-        let (root_x, root_y) = pulsar_core::telescoped::commit_gathers(&xa, &yb, p);
-        let seed2 = pulsar_core::telescoped::derive_seed2(&job.seed, &root_x, &root_y);
-        let pi = pulsar_core::telescoped::pi_permutation(&seed2, s);
-        let mut inv = vec![0u16; s];
-        pi.iter().enumerate().for_each(|(q, &v)| inv[v as usize] = q as u16);
-        let cpu_time = cpu_time + t1.elapsed();
-        let (pi_b, inv_b) = (self.buffer_from(&pi), self.buffer_from(&inv));
-        self.run(|enc| {
+            let Some((pi_b, inv_b)) = &pi_bufs else { return };
             enc.set_compute_pipeline_state(&self.pi_left);
-            for (idx, buf) in [&el_b, &pi_b, &l].into_iter().enumerate() {
+            for (idx, buf) in [&el_b, pi_b, &l].into_iter().enumerate() {
                 enc.set_buffer(idx as u64, Some(buf), 0);
             }
             enc.set_bytes(3, rect_len, rect_ptr);
             enc.dispatch_thread_groups(MTLSize::new((s as u64).div_ceil(32), n as u64 / 8, 1), MTLSize::new(32, 8, 1));
             enc.set_compute_pipeline_state(&self.pi_right);
-            for (idx, buf) in [&frt_b, &inv_b, &r].into_iter().enumerate() {
+            for (idx, buf) in [&frt_b, inv_b, &r].into_iter().enumerate() {
                 enc.set_buffer(idx as u64, Some(buf), 0);
             }
             enc.set_bytes(3, rect_len, rect_ptr);
             enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (s as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
         });
-        Ok((l, r, Fuse { k: k as u32, flush, layer: s as u32 }, t0.elapsed(), cpu_time, Some(seed2)))
+        let layer = if telescoped { s as u32 } else { 0 };
+        Ok((l, r, Fuse { k: k as u32, flush, layer }, t0.elapsed(), cpu_time, seed2))
     }
 
     /// Plain float32 GEMM of two i8 matrices with the same tiling: the useful-work baseline.
@@ -442,7 +433,7 @@ mod tests {
             let job = MinerJob::new(p, [7; 32], [8; 32], a.clone(), b.clone());
             let run = miner.mine_job(&job, Output::Telescoped).unwrap();
             let tel = pulsar_core::telescoped::telescope(&job);
-            assert_eq!(run.seed2, Some(tel.seed2), "second seed from the committed gathers");
+            assert_eq!(run.seed2, Some(tel.seed2), "second seed from the main seed");
             assert_eq!(run.correction_scores, pulsar_core::telescoped::correction_scores(&job, &tel));
             let (ap, bp) = job.noisy_inputs();
             assert_eq!(run.scores, all_scores(&ap, &bp, &job.seed, &p));
