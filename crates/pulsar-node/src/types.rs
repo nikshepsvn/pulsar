@@ -175,6 +175,14 @@ pub enum Tx {
     /// A winning slice of a correction layer (Construction T): the noise correction is mined
     /// work too, so a miner that skips it loses those tickets.
     CorrTicket { miner: ValidatorId, bytes: Vec<u8> },
+    /// A validator's declaration of the whitelisted models it serves (replaces the last one).
+    ServeModels {
+        validator: ValidatorId,
+        seq: u64,
+        models: Vec<u32>,
+        #[serde(with = "BigArray")]
+        sig: SigBytes,
+    },
     /// A paid inference job. The fee is locked; routing picks the server later.
     JobPost {
         poster: AccountId,
@@ -247,6 +255,14 @@ pub struct RowOpening {
     pub index: u32,
     pub row: Vec<i32>,
     pub path: Vec<Hash>,
+}
+
+pub fn serve_models_message(validator: ValidatorId, seq: u64, models: &[u32]) -> Vec<u8> {
+    let mut m = b"pulsar v1 serve models".to_vec();
+    m.extend_from_slice(&validator.to_le_bytes());
+    m.extend_from_slice(&seq.to_le_bytes());
+    models.iter().for_each(|x| m.extend_from_slice(&x.to_le_bytes()));
+    m
 }
 
 pub fn job_commit_message(job: &Hash, server: ValidatorId, c_root: &Hash) -> Vec<u8> {

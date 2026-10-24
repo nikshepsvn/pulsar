@@ -1,5 +1,5 @@
 use pulsar_node::ledger::{Grant, JobStatus, Ledger, LedgerEvent};
-use pulsar_node::params::{devnet_genesis, identity, user_key, ChainParams, Genesis};
+use pulsar_node::params::{devnet_genesis, identity, model_root, user_key, ChainParams, Genesis};
 use pulsar_node::types::*;
 
 fn genesis() -> Genesis {
@@ -153,4 +153,75 @@ fn leaders_of_skipped_views_are_benched_longer_for_each_strike() {
         k += 1;
     }
     assert_eq!(l.strikes[x as usize], 0);
+}
+
+/// Two whitelisted models; every validator serves both at genesis.
+fn two_models() -> Genesis {
+    let mut g = genesis();
+    g.models.push(model_root(1, &g.params.slice));
+    g
+}
+
+fn declare(validator: u16, seq: u64, models: Vec<u32>) -> Tx {
+    let sig = identity(validator).key.sign(&serve_models_message(validator, seq, &models));
+    Tx::ServeModels { validator, seq, models, sig }
+}
+
+fn post(poster: AccountId, nonce: u64, model: u32) -> (Tx, Hash) {
+    let input_root = [nonce as u8 + 1; 32];
+    let sig = user_key(poster).sign(&job_post_message(poster, nonce, model, 1_000, &input_root, 1));
+    (Tx::JobPost { poster, nonce, model, fee: 1_000, input_root, input_seed: 1, sig }, job_id(poster, nonce, &input_root))
+}
+
+/// Finalize empty blocks from `view` until `stop` returns true for an event (at most `max`).
+fn run_until(g: &Genesis, l: &mut Ledger, view: &mut u64, max: u64, stop: impl Fn(&LedgerEvent) -> bool) -> bool {
+    for _ in 0..max {
+        *view += 1;
+        if apply(g, l, *view, vec![]).iter().any(&stop) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn a_job_goes_only_to_a_server_that_serves_its_model() {
+    let g = two_models();
+    let mut l = Ledger::genesis(&g);
+    apply(&g, &mut l, 1, vec![declare(0, 1, vec![0]), declare(1, 1, vec![0]), declare(2, 1, vec![0]), declare(3, 1, vec![1])]);
+    let (post1, job1) = post(4, 0, 1);
+    let (post0, job0) = post(4, 1, 0);
+    apply(&g, &mut l, 2, vec![post1, post0]);
+    let mut view = 2;
+    assert!(run_until(&g, &mut l, &mut view, 100, |e| matches!(e, LedgerEvent::JobRouted { .. })));
+    assert_eq!(l.jobs[&job1].status, JobStatus::Routed(3), "only validator 3 serves model 1");
+    assert!(matches!(l.jobs[&job0].status, JobStatus::Routed(s) if s != 3));
+    // A replayed or out-of-order declaration changes nothing.
+    let events = apply(&g, &mut l, view + 1, vec![declare(3, 1, vec![0, 1])]);
+    assert!(events.iter().any(|e| matches!(e, LedgerEvent::TxRejected { reason } if reason.contains("stale"))));
+    assert_eq!(l.validators[3].serves, vec![1]);
+}
+
+#[test]
+fn a_job_nobody_serves_is_refunded_and_a_lapsing_server_is_benched() {
+    let g = two_models();
+    let mut l = Ledger::genesis(&g);
+    apply(&g, &mut l, 1, vec![declare(0, 1, vec![0]), declare(1, 1, vec![0]), declare(2, 1, vec![0]), declare(3, 1, vec![1])]);
+    // Validator 3 is routed a model-1 job and never commits: refunded, and 3 sits out.
+    let (tx, job) = post(4, 0, 1);
+    apply(&g, &mut l, 2, vec![tx]);
+    let mut view = 2;
+    assert!(run_until(&g, &mut l, &mut view, 100, |e| matches!(e, LedgerEvent::JobRouted { .. })));
+    assert!(run_until(&g, &mut l, &mut view, g.params.job_timeout_blocks + 1, |e| matches!(e, LedgerEvent::JobRefunded { .. })));
+    assert_eq!(l.jobs[&job].status, JobStatus::Refunded);
+    assert!(l.validators[3].routing_bench_until > l.next_beat);
+    // With its only server benched, the next model-1 job finds nobody and is refunded.
+    let balance = l.accounts[4].balance;
+    let (tx, job) = post(4, 1, 1);
+    view += 1;
+    apply(&g, &mut l, view, vec![tx]);
+    let routed = run_until(&g, &mut l, &mut view, g.params.job_timeout_blocks + 40, |e| matches!(e, LedgerEvent::JobRouted { .. }));
+    assert!(!routed, "a benched server is not routed jobs");
+    assert_eq!(l.jobs[&job].status, JobStatus::Refunded);
+    assert_eq!(l.accounts[4].balance, balance);
 }

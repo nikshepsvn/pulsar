@@ -36,6 +36,8 @@ pub struct ChainParams {
     /// Verified jobs: blocks after the sketch during which a fraud proof can land, the
     /// server's bond as a multiple of the fee, and rows of C the chain audits itself.
     pub fraud_window_blocks: u64,
+    /// Checkpoints a server sits out of job routing after letting a routed job lapse.
+    pub routing_bench_checkpoints: u64,
     pub job_bond_per_fee: u64,
     pub job_audit_rows: usize,
     /// Base view timeout. A node doubles it (up to 8×) when a view it voted for fails to
@@ -67,6 +69,7 @@ impl ChainParams {
             job_bonus: 50,
             job_timeout_blocks: 150,
             fraud_window_blocks: 30,
+            routing_bench_checkpoints: 20,
             job_bond_per_fee: 2,
             job_audit_rows: 8,
             view_timeout_ms: 1_500,

@@ -67,6 +67,12 @@ pub struct ValidatorState {
     pub miner_id: Hash,
     pub grants: Vec<Grant>,
     pub slashed: bool,
+    /// Whitelisted models this validator serves (sorted), the sequence number of its last
+    /// declaration, and the checkpoint until which it is left out of routing after letting a
+    /// routed job lapse.
+    pub serves: Vec<u32>,
+    pub serve_seq: u64,
+    pub routing_bench_until: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +113,13 @@ impl Committee {
     /// Weighted pick by a 32-byte random value (leaders, job routing).
     pub fn pick(&self, rnd: &Hash) -> ValidatorId {
         pick_from(&self.members, self.total, rnd)
+    }
+
+    /// Weighted pick among the members `keep` accepts; None if it accepts nobody.
+    pub fn pick_where(&self, rnd: &Hash, keep: impl Fn(ValidatorId) -> bool) -> Option<ValidatorId> {
+        let active: Vec<Member> = self.members.iter().filter(|m| keep(m.id)).cloned().collect();
+        let weight: u64 = active.iter().map(|m| m.weight).sum();
+        (weight > 0).then(|| pick_from(&active, weight, rnd))
     }
 
     /// Weighted pick that skips `benched` members, unless they hold half the weight or more:
@@ -251,6 +264,9 @@ impl Ledger {
                 // start before any tickets exist, yet still hands power to miners over time.
                 grants: vec![Grant { amount: v.gravity, start: 0, span: p.vesting_blocks * 10 }],
                 slashed: false,
+                serves: (0..g.models.len() as u32).collect(),
+                serve_seq: 0,
+                routing_bench_until: 0,
             })
             .collect();
         let accounts = g.accounts.iter().map(|a| AccountState { pk: a.pk, balance: a.balance, nonce: 0 }).collect();
@@ -467,9 +483,24 @@ impl Ledger {
         let (Some(beacon), Some(committee)) = (self.beacons.get(&orbit).copied(), self.committees.get(&orbit).cloned()) else { return events };
         let (chain, count, need) = (self.vrf_chain, self.vrf_count, self.min_route_vrfs());
         let deadline = count + self.params.job_timeout_blocks;
+        // Capability-aware: a job goes only to a committee member that declared its model and
+        // isn't benched from routing; a job nobody can serve is refunded after the timeout.
+        let eligible = |v: &ValidatorState, model: u32| !v.slashed && v.routing_bench_until <= c && v.serves.binary_search(&model).is_ok();
+        let servers: Vec<(ValidatorId, Vec<u32>)> =
+            self.validators.iter().map(|v| (v.id, (0..self.models.len() as u32).filter(|m| eligible(v, *m)).collect())).collect();
+        let can_serve = |id: ValidatorId, model: u32| servers.get(id as usize).is_some_and(|(_, ms)| ms.contains(&model));
+        let timeout = self.params.job_timeout_blocks;
+        let mut refunds = Vec::new();
         for job in self.jobs.values_mut() {
             if job.status == JobStatus::Open && job.posted_checkpoint + 2 <= c && job.posted_vrf_count + need <= count {
-                let server = committee.pick(&hash_of("pulsar v0 route", &[&beacon, &chain, &job.id]));
+                let rnd = hash_of("pulsar v0 route", &[&beacon, &chain, &job.id]);
+                let Some(server) = committee.pick_where(&rnd, |id| can_serve(id, job.model)) else {
+                    if count >= job.posted_vrf_count + timeout {
+                        job.status = JobStatus::Refunded;
+                        refunds.push((job.id, job.poster, job.fee));
+                    }
+                    continue;
+                };
                 job.status = JobStatus::Routed(server);
                 job.server = Some(server);
                 job.routed_checkpoint = c;
@@ -478,7 +509,42 @@ impl Ledger {
                 events.push(LedgerEvent::JobRouted { job: job.id, poster: job.poster, server });
             }
         }
+        for (job, poster, fee) in refunds {
+            self.accounts[poster as usize].balance += fee;
+            events.push(LedgerEvent::JobRefunded { job });
+        }
         events
+    }
+
+    /// A server that let a routed job lapse (no commitment, or no opening) sits out of routing
+    /// for `routing_bench_checkpoints`, so jobs stop landing on servers that don't serve.
+    fn bench_from_routing(&mut self, server: ValidatorId) {
+        let until = self.next_beat + self.params.routing_bench_checkpoints;
+        if let Some(v) = self.validators.get_mut(server as usize) {
+            v.routing_bench_until = v.routing_bench_until.max(until);
+        }
+    }
+
+    /// A validator declares the whitelisted models it serves, replacing its previous list.
+    fn serve_models(&mut self, validator: ValidatorId, seq: u64, models: &[u32], sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+        let n_models = self.models.len() as u32;
+        let val = self.validators.get(validator as usize).ok_or("unknown validator")?;
+        if seq != val.serve_seq + 1 {
+            return Err("stale or out-of-order declaration".into());
+        }
+        if models.iter().any(|m| *m >= n_models) {
+            return Err("model not whitelisted".into());
+        }
+        if !bls::verify(&val.pk, &serve_models_message(validator, seq, models), sig) {
+            return Err("bad declaration signature".into());
+        }
+        let mut serves = models.to_vec();
+        serves.sort_unstable();
+        serves.dedup();
+        let v = &mut self.validators[validator as usize];
+        v.serves = serves;
+        v.serve_seq = seq;
+        Ok(vec![])
     }
 
     /// Challenge beat of checkpoint `c`: committed jobs get their Freivalds challenge under
@@ -520,15 +586,17 @@ impl Ledger {
                 continue;
             }
             match job.status {
-                JobStatus::Routed(_) => {
+                JobStatus::Routed(server) => {
                     self.jobs.get_mut(&id).unwrap().status = JobStatus::Refunded;
                     self.accounts[job.poster as usize].balance += job.fee;
+                    self.bench_from_routing(server);
                     events.push(LedgerEvent::JobRefunded { job: id });
                 }
                 JobStatus::Challenged(server) => {
                     self.jobs.get_mut(&id).unwrap().status = JobStatus::Refunded;
                     self.accounts[job.poster as usize].balance += job.fee;
                     self.burned += job.bond;
+                    self.bench_from_routing(server);
                     events.push(LedgerEvent::JobForfeited { job: id, server });
                 }
                 JobStatus::Opened(server) => events.push(self.settle_job(&job, server)),
@@ -570,6 +638,7 @@ impl Ledger {
             Tx::Transfer { from, to, amount, nonce, sig } => self.transfer(*from, *to, *amount, *nonce, sig),
             Tx::Ticket { miner, bytes } => Ok(vec![self.ticket(*miner, bytes, orbit, false)]),
             Tx::CorrTicket { miner, bytes } => Ok(vec![self.ticket(*miner, bytes, orbit, true)]),
+            Tx::ServeModels { validator, seq, models, sig } => self.serve_models(*validator, *seq, models, sig),
             Tx::JobPost { poster, nonce, model, fee, input_root, input_seed, sig } => {
                 self.job_post(*poster, *nonce, *model, *fee, input_root, *input_seed, sig, checkpoint)
             }
