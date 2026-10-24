@@ -277,15 +277,26 @@ kernel void mine(device const char* Ap [[buffer(0)]],
         }
     }
 
+    // Stage the block in the (now idle) tile memory, rows 0-31 in As and 32-63 in Bs, then write
+    // it with coalesced 16-byte stores instead of each lane's scattered pairs. In an interleaved
+    // A/B this made the useful pipeline about 1% faster; the product's remaining cost did not
+    // change, so it is not the write pattern (docs/results/ab_correction_registers.json).
     if (write_c != 0u) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        threadgroup int* stage = sg < 2 ? (threadgroup int*)As : (threadgroup int*)Bs;
         uint2 fc = frag_coord(lane);
         UNROLL for (uint x = 0; x < 4; x++) {
             UNROLL for (uint y = 0; y < 4; y++) {
-                uint row = bi * BM + sr + x * 8 + fc.x;
-                uint col = bj * BN + sc + y * 8 + fc.y;
-                C[row * d.n + col] = tot[x][y][0];
-                C[row * d.n + col + 1] = tot[x][y][1];
+                uint at = (x * 8 + fc.x) * BN + sc + y * 8 + fc.y;
+                stage[at] = tot[x][y][0];
+                stage[at + 1] = tot[x][y][1];
             }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint e = tid; e < (BM * BN) / 4; e += THREADS) {
+            uint rr = e / (BN / 4), cc = (e % (BN / 4)) * 4;
+            threadgroup int* rows = rr < BM / 2 ? (threadgroup int*)As : (threadgroup int*)Bs;
+            *(device int4*)(C + (bi * BM + rr) * d.n + bj * BN + cc) = *(threadgroup int4*)(rows + (rr % (BM / 2)) * BN + cc);
         }
     }
 }
