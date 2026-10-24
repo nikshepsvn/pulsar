@@ -302,6 +302,7 @@ STUBS = [
     ("Light client: committee digests, handoffs, finality, inclusion, historical ticket sampling", "real"),
     ("Seal zero-knowledge proof", "<b>stub</b>: a trusted attester checks the witness and signs; its key is shared in the devnet"),
     ("Verified matrix jobs: row commitment, VRF challenge, Freivalds sketch, audit rows, fraud proofs, bond", "real; users read the product from the server (delivery is not modelled)"),
+    ("Construction T: beacon-bound fallback inputs, correction-layer tickets", "real"),
     ("Input provenance (inputs are real activations)", "<b>stub</b>: inputs are public, regenerated from a seed"),
     ("Threshold beacon, DKG, SNARK-compressed handoffs", "not implemented"),
     ("Delegation, validator caps, inactivity leak, persistence, state sync, contracts", "not implemented"),

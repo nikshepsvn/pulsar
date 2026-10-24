@@ -72,7 +72,12 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 - **Signs handoffs.** It signs the next committee's digest (Merkle root of members, summed key,
   total weight) plus the previous orbit's ticket root, rebuilds the certificate as signatures
   arrive, and serves a light-client endpoint.
-- **Mines on the GPU** with `--miner metal` (the `metal` feature), using the M0 kernel.
+- **Mines the useful product's correction too (Construction T).** Fallback mining inputs
+  expand from (beacon, miner, nonce), and the ledger only accepts tickets whose inputs are
+  those or a job routed to the miner. Main chunks and both correction layers win tickets;
+  correction tickets open the committed gather block and are checked by regenerating the noise.
+- **Mines on the GPU** with `--miner metal` (the `metal` feature), using the M0 kernel in its
+  telescoped mode.
 
 ## What is real and what is stubbed
 
@@ -88,6 +93,7 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 | Leader reputation, early nullify, adaptive timeouts | real (liveness only; safety does not depend on them) |
 | **Seal zero-knowledge proof** | **stub**: a trusted attester checks the private witness (VRF proof, seat count, identity, line) and signs. The attester key is shared across the devnet, so this models a sound proof but is not one. |
 | Verified matrix jobs (row-claim Freivalds): commit to C = A·B by rows, VRF challenge, sketch, audit rows, fraud proofs, bond | real; users fetch C straight from the server (delivery and fair exchange are not modelled) |
+| Construction T on chain: beacon-bound fallback inputs, correction-layer tickets | real |
 | **Input provenance** | **stub**: job inputs are public, regenerated from a seed. Nothing checks that an input came from a real forward pass (a TOPLOC-style replay check would). |
 | Threshold beacon and DKG | not implemented; committee digests make handoffs constant-size without them |
 | Validator registry | fixed at genesis; no joins, no delegation, no committee cap |

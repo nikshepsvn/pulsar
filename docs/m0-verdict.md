@@ -161,7 +161,9 @@ test Pearl's code and make no claim about it.
   - Construction T (above) brings that to the proven floor (6.1% at n = 4096) while miners choose
     their inputs.
   - Binding inputs to jobs should remove the rest, but correction layers still cost about 1.4×
-    per multiply-add, and T isn't wired into the chain yet.
+    per multiply-add (cause still open).
+  - T is on chain since `8153dfe`: fallback inputs expand from the beacon, and correction
+    layers have their own tickets.
   - Pulsar's design rule therefore stands: consensus weight counts work, and rewards may favor
     useful work.
 - **One machine, one GPU family.** NVIDIA int8 tensor cores would change absolute rates and maybe

@@ -266,7 +266,7 @@ hr{border:0;border-top:1px solid var(--rule);margin:28px 0}
 <ul>
 <li><b>With self-chosen inputs, T sits at the floor:</b> {{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> (floor {{tele.floor4096}}%) and {{tele.gap8192}}% at 8192 (floor {{tele.floor8192}}%), down from {{tele.today4096}}% and {{tele.today8192}}%.</li>
 <li><b>Bound inputs should close the gap.</b> If inputs come only from routed jobs or the beacon, no miner knows its product, and the gap should vanish. It doesn't yet: {{tele.bound4096}}% and {{tele.bound8192}}%, kernel only. At <math><mi>n</mi><mo>=</mo><mn>4096</mn></math> roughly half of that is writing the useful product, which shrinks as <math><mn>1</mn><mo>/</mo><mi>n</mi></math>. The rest comes from correction layers running about 5% slower per multiply-add than main chunks. Neither memory traffic nor the float-to-integer flushes explain it: halving operand size and flushing 20× less often both left the time unchanged <span class="lab m">measured</span>. The cause is open.</li>
-<li><b>Not yet wired into the chain.</b> T is in the miner and the reference, but the chain does not yet accept correction-layer tickets or bind inputs to jobs.</li>
+<li><b>On chain.</b> Fallback mining inputs now expand from the beacon, the miner and a nonce, and the ledger accepts a ticket only if its inputs are a job routed to that miner or those fallback inputs. No miner therefore knows its product in advance. Correction-layer tickets are a transaction of their own: each opens its committed gather block, and the verifier regenerates the noise, recomputes the t×t layer product and checks the claimed fold. In simulation both kinds of work win tickets in proportion to their depth, and on the GPU devnet the miner's correction tickets are accepted and sampled by light clients <span class="lab s">simulated</span>.</li>
 </ul>
 <div class="tbl">{{table:m0_gpu}}</div>
 
@@ -456,7 +456,7 @@ so faking loses money if <math><mi>B</mi><mo>&lt;</mo><mi>F</mi><mo>(</mo><mn>1<
   <ul>
   <li>With the correction unticketed, a pure miner pays {{m0.useful_min}}–{{m0.useful_max}}% less than a useful one on our GPU.</li>
   <li>Construction T brings this to the proven floor of Theorem B ({{tele.gap4096}}% at <math><mi>n</mi><mo>=</mo><mn>4096</mn></math>) while miners choose their inputs.</li>
-  <li>Binding inputs to jobs should remove the rest, but correction layers still cost more per multiply-add, and T is not yet integrated into the chain.</li>
+  <li>With inputs now bound to jobs or the beacon, what remains is the correction loop's lower efficiency on our GPU and the cost of writing the product. A profit-maximizing pure miner can still skip correction layers, because they cost more per ticket.</li>
   <li>Consensus weight therefore still never depends on usefulness.</li>
   </ul></li>
 <li><b>Stubs.</b> The zero-knowledge seal proof, input provenance (a replay check), delivery of results to users, and private inputs are stubbed or missing. There is no threshold beacon, so the last leaders of an orbit or routing window can withhold blocks to bias randomness (§5, §8).</li>
