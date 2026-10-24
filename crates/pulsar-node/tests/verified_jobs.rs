@@ -127,8 +127,9 @@ fn one_wrong_entry_is_proven_by_its_row_and_an_honest_row_proves_nothing() {
     assert!(events.contains(&LedgerEvent::JobFraud { job, server, challenger: Some(CHALLENGER) }));
     assert!(events.iter().any(|e| matches!(e, LedgerEvent::Slashed { validator, .. } if *validator == server)));
     assert_eq!(l.jobs[&job].status, JobStatus::Fraud);
-    assert_eq!(l.accounts[POSTER as usize].balance, poster + FEE);
-    assert_eq!(l.accounts[CHALLENGER as usize].balance, challenger + FEE * g.params.job_bond_per_fee / 2);
+    // The bounty goes to the poster, so copying a broadcast proof earns its submitter nothing.
+    assert_eq!(l.accounts[POSTER as usize].balance, poster + FEE + FEE * g.params.job_bond_per_fee / 2);
+    assert_eq!(l.accounts[CHALLENGER as usize].balance, challenger);
 }
 
 #[test]
@@ -161,4 +162,18 @@ fn a_server_that_never_opens_forfeits_its_bond() {
     assert!(forfeited);
     assert_eq!(l.accounts[server as usize].balance, start - FEE * g.params.job_bond_per_fee);
     assert_eq!(l.accounts[POSTER as usize].balance, poster + FEE);
+}
+
+#[test]
+fn a_malformed_sketch_is_fraud_not_a_crash() {
+    let g = genesis(8);
+    let (mut l, view, job, server) = routed(&g);
+    let (ticket, c) = served(&g, &l, server);
+    let (view, tree) = commit_and_wait(&g, &mut l, view, job, server, ticket, &c);
+    let Tx::JobOpen { rows, .. } = open_tx(&g, &l, job, server, &c, &tree) else { unreachable!() };
+    // A short y must not be indexed by the audit rows.
+    let (z, y) = (vec![0; g.params.slice.n], vec![0; 3]);
+    let sig = identity(server).key.sign(&job_open_message(&job, server, &z, &y, &rows));
+    let events = apply(&g, &mut l, view, vec![Tx::JobOpen { job, server, z, y, rows, sig }]);
+    assert!(events.contains(&LedgerEvent::JobFraud { job, server, challenger: None }));
 }

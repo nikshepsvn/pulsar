@@ -540,15 +540,15 @@ impl Ledger {
         LedgerEvent::JobSettled { job: job.id, server, paid, burned, bonus }
     }
 
-    /// A proven wrong product: the poster is refunded, half the bond goes to whoever proved
-    /// it and the rest is burned, and the server loses its gravity.
+    /// A proven wrong product: the poster is refunded, and when a fraud proof showed it, gets
+    /// half the bond too; the rest is burned and the server loses its gravity. The bounty goes
+    /// to the poster, not the submitter: a proof is public once broadcast, so anyone (the
+    /// server, or the leader including it) could otherwise copy it and take the reward.
+    /// Paying outside auditors would need commit-reveal.
     fn job_fraud_found(&mut self, job: &Job, server: ValidatorId, challenger: Option<AccountId>) -> Vec<LedgerEvent> {
         self.jobs.get_mut(&job.id).unwrap().status = JobStatus::Fraud;
-        self.accounts[job.poster as usize].balance += job.fee;
         let bounty = challenger.map(|_| job.bond / 2).unwrap_or(0);
-        if let Some(a) = challenger {
-            self.accounts[a as usize].balance += bounty;
-        }
+        self.accounts[job.poster as usize].balance += job.fee + bounty;
         self.burned += job.bond - bounty;
         let mut events = vec![LedgerEvent::JobFraud { job: job.id, server, challenger }];
         events.extend(self.slash(server, "wrong job result"));
@@ -707,15 +707,19 @@ impl Ledger {
             return Err("bad open signature".into());
         }
         let n = self.params.slice.n;
+        if z.len() != n || y.len() != n {
+            return Ok(self.job_fraud_found(&job, server, None));
+        }
         let (seed, c_root) = (job.challenge.unwrap_or_default(), job.c_root.unwrap_or_default());
         let r = freivalds::challenge_vector(&seed, n);
         let b = sample_matrix(n, job.input_seed);
         let a = crate::params::model_weights(job.model, &self.params.slice);
         let audit = freivalds::audit_rows(&seed, n, self.params.job_audit_rows);
-        let sketch_ok = z.len() == n && y.len() == n && z == freivalds::mat_vec(&b, &r, n) && y == freivalds::mat_vec(&a, z, n);
-        let rows_ok = rows.len() == audit.len()
+        let sketch_ok = z == freivalds::mat_vec(&b, &r, n) && y == freivalds::mat_vec(&a, z, n);
+        let rows_ok = sketch_ok
+            && rows.len() == audit.len()
             && rows.iter().zip(&audit).all(|(o, &i)| o.index as usize == i && self.row_matches(o, &c_root, &r, y, n));
-        if !(sketch_ok && rows_ok) {
+        if !rows_ok {
             return Ok(self.job_fraud_found(&job, server, None));
         }
         let deadline = self.vrf_count + self.params.fraud_window_blocks;
@@ -731,7 +735,7 @@ impl Ledger {
     fn row_matches(&self, o: &RowOpening, c_root: &Hash, r: &[u64], y: &[u64], n: usize) -> bool {
         o.row.len() == n
             && verify_path_exact(c_root, &freivalds::row_leaf(&o.row), o.index as usize, &o.path, n)
-            && freivalds::row_dot(&o.row, r) == y[o.index as usize]
+            && y.get(o.index as usize).is_some_and(|&yi| freivalds::row_dot(&o.row, r) == yi)
     }
 
     fn job_fraud(&mut self, id: &Hash, challenger: AccountId, o: &RowOpening, sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
@@ -748,7 +752,7 @@ impl Ledger {
             return Err("row not under the server's commitment".into());
         }
         let r = freivalds::challenge_vector(&job.challenge.unwrap_or_default(), n);
-        if freivalds::row_dot(&o.row, &r) == job.sketch_y[o.index as usize] {
+        if job.sketch_y.get(o.index as usize).is_none_or(|&yi| freivalds::row_dot(&o.row, &r) == yi) {
             return Err("row agrees with the sketch".into());
         }
         Ok(self.job_fraud_found(&job, server, Some(challenger)))
