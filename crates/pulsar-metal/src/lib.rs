@@ -1,7 +1,8 @@
 //! Metal host code for the slice-ticket miner.
 
 use metal::{
-    Buffer, CommandQueue, CompileOptions, ComputePipelineState, Device, MTLResourceOptions, MTLSize,
+    Buffer, CommandQueue, CompileOptions, ComputePipelineState, Device, FunctionConstantValues, MTLDataType,
+    MTLResourceOptions, MTLSize,
 };
 use pulsar_core::ticket::MinerJob;
 use pulsar_core::SliceParams;
@@ -26,7 +27,8 @@ struct Dims {
 struct Fuse {
     k: u32,
     flush: u32,
-    /// 0: one unticketed correction. Otherwise s: two ticketed layers (Construction T).
+    /// 0: one unticketed correction. Otherwise s: the depth of each ticketed limb layer of
+    /// Construction T.
     layer: u32,
 }
 
@@ -45,6 +47,8 @@ pub struct GpuMiner {
     noise_a: ComputePipelineState,
     noise_b: ComputePipelineState,
     mine: ComputePipelineState,
+    /// `mine` specialized for Construction T (function constant TELESCOPED).
+    mine_tele: ComputePipelineState,
     gemm: ComputePipelineState,
     gather_right: ComputePipelineState,
     gather_left: ComputePipelineState,
@@ -52,6 +56,8 @@ pub struct GpuMiner {
     widen_right: ComputePipelineState,
     pi_left: ComputePipelineState,
     pi_right: ComputePipelineState,
+    limbs_left: ComputePipelineState,
+    limbs_right: ComputePipelineState,
 }
 
 /// Output of mining one job on the GPU.
@@ -85,11 +91,11 @@ pub enum Output {
     NoisyProduct,
     /// Tickets and the useful product A·B (noise removed).
     UsefulProduct,
-    /// Construction T: the correction is two more ticketed layers and A·B is the
+    /// Construction T: the correction is four more ticketed int8 limb layers and A·B is the
     /// accumulator. Needs s to be a multiple of 32.
     Telescoped,
-    /// Construction T computing only the first correction layer: what a miner that already
-    /// knows its product (A = 0) does, deriving the other layer for free. Timing only.
+    /// Construction T without the last correction layer: what a miner that already knows its
+    /// product (A = 0) does, deriving that layer for free. Timing only.
     TelescopedSkipLast,
 }
 
@@ -122,14 +128,18 @@ impl GpuMiner {
     pub fn new() -> Result<Self, String> {
         let device = Device::system_default().ok_or("no Metal device")?;
         let library = device.new_library_with_source(SHADER, &CompileOptions::new())?;
-        let pipeline = |name: &str| -> Result<ComputePipelineState, String> {
-            let f = library.get_function(name, None)?;
+        let specialized = |name: &str, telescoped: bool| -> Result<ComputePipelineState, String> {
+            let constants = FunctionConstantValues::new();
+            constants.set_constant_value_at_index(&telescoped as *const bool as *const c_void, MTLDataType::Bool, 0);
+            let f = library.get_function(name, Some(constants))?;
             device.new_compute_pipeline_state_with_function(&f)
         };
+        let pipeline = |name: &str| specialized(name, false);
         Ok(Self {
             noise_a: pipeline("apply_noise_a")?,
             noise_b: pipeline("apply_noise_b")?,
             mine: pipeline("mine")?,
+            mine_tele: specialized("mine", true)?,
             gemm: pipeline("gemm")?,
             gather_right: pipeline("gather_right")?,
             gather_left: pipeline("gather_left")?,
@@ -137,6 +147,8 @@ impl GpuMiner {
             widen_right: pipeline("widen_right")?,
             pi_left: pipeline("pi_left")?,
             pi_right: pipeline("pi_right")?,
+            limbs_left: pipeline("limbs_left")?,
+            limbs_right: pipeline("limbs_right")?,
             queue: device.new_command_queue(),
             device,
         })
@@ -218,7 +230,7 @@ impl GpuMiner {
         let (correction, correction_prep_time, correction_cpu_time, seed2) = if output == Output::UsefulProduct || telescoped {
             let (l, r, mut fuse, prep, cpu, seed2) = self.correction(job, &a, &bp, telescoped)?;
             if output == Output::TelescopedSkipLast {
-                fuse.k = fuse.layer;
+                fuse.k -= fuse.layer;
             }
             (Some((l, r, fuse)), prep, cpu, seed2)
         } else {
@@ -226,16 +238,20 @@ impl GpuMiner {
         };
         let seed2_words: Vec<u32> = seed2.unwrap_or([0; 32]).chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let nb = n / BLOCK;
-        let cscores = self.buffer(if telescoped { nb * nb * 2 * 8 } else { 8 });
+        let nl = pulsar_core::telescoped::LAYERS as usize;
+        let cscores = self.buffer(if telescoped { nb * nb * nl * 8 } else { 8 });
         let unused = self.buffer(16);
         let off = Fuse { k: 0, flush: 1, layer: 0 };
-        let (l_buf, r_buf, fuse) = match &correction {
-            Some((l, r, f)) => (l, r, *f),
-            None => (&unused, &unused, off),
+        // Telescoped, the correction comes as int8 limbs and binds where the specialized kernel
+        // reads it; the int16 slots then get the placeholder, and the other way round.
+        let (l_buf, r_buf, l8_buf, r8_buf, fuse) = match &correction {
+            Some((l, r, f)) if telescoped => (&unused, &unused, l, r, *f),
+            Some((l, r, f)) => (l, r, &unused, &unused, *f),
+            None => (&unused, &unused, &unused, &unused, off),
         };
 
         let mine_time = self.run(|enc| {
-            enc.set_compute_pipeline_state(&self.mine);
+            enc.set_compute_pipeline_state(if telescoped { &self.mine_tele } else { &self.mine });
             enc.set_buffer(0, Some(&ap), 0);
             enc.set_buffer(1, Some(&bp), 0);
             enc.set_buffer(2, Some(&scores), 0);
@@ -248,6 +264,8 @@ impl GpuMiner {
             enc.set_bytes(9, std::mem::size_of::<Fuse>() as u64, &fuse as *const Fuse as *const c_void);
             enc.set_bytes(10, 32, seed2_words.as_ptr() as *const c_void);
             enc.set_buffer(11, Some(&cscores), 0);
+            enc.set_buffer(12, Some(l8_buf), 0);
+            enc.set_buffer(13, Some(r8_buf), 0);
             let nb = (n / BLOCK) as u64;
             enc.dispatch_thread_groups(MTLSize::new(nb, nb, 1), MTLSize::new(THREADS, 1, 1));
         });
@@ -258,7 +276,7 @@ impl GpuMiner {
             std::slice::from_raw_parts(product.contents() as *const i32, n * n).to_vec()
         });
         let correction_scores = if output == Output::Telescoped {
-            let w = unsafe { std::slice::from_raw_parts(cscores.contents() as *const u32, nb * nb * 4) };
+            let w = unsafe { std::slice::from_raw_parts(cscores.contents() as *const u32, nb * nb * nl * 2) };
             w.chunks_exact(2).map(|w| (w[0] as u64) | ((w[1] as u64) << 32)).collect()
         } else {
             Vec::new()
@@ -292,6 +310,12 @@ impl GpuMiner {
         if widest_operand > i16::MAX as u64 {
             return Err(format!("correction operands up to {widest_operand} don't fit int16"));
         }
+        // Telescoped, the limbs must be int8 and each layer exact in float32 on its own: a high
+        // limb is at most (|v| + 64) / 128, and it meets noise entries of at most 32.
+        let high = (widest_operand + 64) / 128;
+        if telescoped && (high > 127 || 32 * high.max(64) * s as u64 >= 1 << 24) {
+            return Err(format!("correction operands up to {widest_operand} don't split into exact int8 limbs"));
+        }
         if flush == 0 {
             return Err(format!("correction terms up to {max_term} can't be summed exactly in float32"));
         }
@@ -308,6 +332,7 @@ impl GpuMiner {
         let pi_bufs = telescoped.then(|| (self.buffer_from(&pi), self.buffer_from(&inv)));
         let l = self.buffer(n * k * 2);
         let r = self.buffer(k * n * 2);
+        let limbs = telescoped.then(|| (self.buffer(n * 4 * s), self.buffer(4 * s * n)));
         let rect = Rect { m: n as u32, k: s as u32, n: n as u32, sp: k as u32 };
         let rect_ptr = &rect as *const Rect as *const c_void;
         let rect_len = std::mem::size_of::<Rect>() as u64;
@@ -348,9 +373,22 @@ impl GpuMiner {
             }
             enc.set_bytes(3, rect_len, rect_ptr);
             enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (s as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
+            let Some((l8, r8)) = &limbs else { return };
+            enc.set_compute_pipeline_state(&self.limbs_left);
+            enc.set_buffer(0, Some(&l), 0);
+            enc.set_buffer(1, Some(l8), 0);
+            enc.set_bytes(2, rect_len, rect_ptr);
+            enc.dispatch_thread_groups(MTLSize::new((s as u64).div_ceil(32), n as u64 / 8, 1), MTLSize::new(32, 8, 1));
+            enc.set_compute_pipeline_state(&self.limbs_right);
+            enc.set_buffer(0, Some(&r), 0);
+            enc.set_buffer(1, Some(r8), 0);
+            enc.set_bytes(2, rect_len, rect_ptr);
+            enc.dispatch_thread_groups(MTLSize::new(n as u64 / 64, (s as u64).div_ceil(4), 1), MTLSize::new(64, 4, 1));
         });
-        let layer = if telescoped { s as u32 } else { 0 };
-        Ok((l, r, Fuse { k: k as u32, flush, layer }, t0.elapsed(), cpu_time, seed2))
+        match limbs {
+            Some((l8, r8)) => Ok((l8, r8, Fuse { k: 4 * s as u32, flush, layer: s as u32 }, t0.elapsed(), cpu_time, seed2)),
+            None => Ok((l, r, Fuse { k: k as u32, flush, layer: 0 }, t0.elapsed(), cpu_time, seed2)),
+        }
     }
 
     /// Plain float32 GEMM of two i8 matrices with the same tiling: the useful-work baseline.

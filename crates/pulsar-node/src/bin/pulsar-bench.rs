@@ -4,7 +4,7 @@
 //!   pulsar-bench sim      --out FILE   simulated finality across latency models and sizes
 
 use pulsar_core::matrix::sample_matrix;
-use pulsar_core::telescoped::{telescope, verify_corr};
+use pulsar_core::telescoped::{telescope, verify_corr, LAYERS};
 use pulsar_core::ticket::{verify, MinerJob};
 use pulsar_core::{NoiseKind, SliceParams};
 use pulsar_node::light::{build_handoff, LightClient};
@@ -64,7 +64,7 @@ fn bench_verify() -> Value {
         let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, l) = pick(k); fb.ticket(i, j, l) }).collect();
         rows.push(row("fallback", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify(t, &p, u64::MAX).unwrap(); })));
         let tel = telescope(&fb);
-        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, _) = pick(k); fb.corr_ticket(&tel, i, j, (k % 2) as u8) }).collect();
+        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, _) = pick(k); fb.corr_ticket(&tel, i, j, (k % LAYERS as usize) as u8) }).collect();
         rows.push(row("correction", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify_corr(t, &p, u64::MAX).unwrap(); })));
     }
     json!({ "bench": "ticket verification, one CPU core", "cases": rows })

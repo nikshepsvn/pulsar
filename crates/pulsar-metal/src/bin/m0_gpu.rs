@@ -163,12 +163,13 @@ fn main() -> Result<(), String> {
         .collect();
     verify_us.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
-    // Construction T. Tickets now cover the whole depth D = n + 2s, so compare cost per unit
-    // of ticketed depth. With inputs bound to jobs or the beacon nobody knows its product, so
-    // the useful miner competes with pure mining per unit (ideal ratio 1). With self-chosen
-    // inputs a miner that knows its product skips the last layer (floor D / (D − s)).
+    // Construction T. Tickets now cover the whole depth D = n + 4s (four int8 limb layers of
+    // depth s), so compare cost per unit of ticketed depth. With inputs bound to jobs or the
+    // beacon nobody knows its product, so the useful miner competes with pure mining per unit
+    // (ideal ratio 1). With self-chosen inputs a miner that knows its product skips the last
+    // layer (floor D / (D − s)).
     let tele = telescoped.then(|| {
-        let depth = (n + 2 * s) as f64;
+        let depth = (n + pulsar_core::telescoped::LAYERS as usize * s) as f64;
         let ratios = |t: f64, k: f64, pu: f64, u: f64| {
             json!({ "per_depth_vs_pure_mining": (t / depth) / (pu / n as f64),
                     "vs_known_product_miner": t / k,

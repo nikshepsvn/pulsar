@@ -159,7 +159,7 @@ pub struct Node {
 }
 
 /// Winning tickets of one mined job: main chunks from `main` ([i][j][l] scores) and, when
-/// given, both correction layers ([i][j][layer] scores) of Construction T, whose target scales
+/// given, every correction layer ([i][j][layer] scores) of Construction T, whose target scales
 /// with their depth. The correction layers are rebuilt only if one of their slices won, and
 /// only fallback jobs have them ticketed: a verifier can't regenerate a job's inputs.
 pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64], corr: Option<&[u64]>) -> Vec<Tx> {
@@ -177,14 +177,15 @@ pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64],
     if !winners.is_empty() {
         let tel = pulsar_core::telescoped::telescope(job);
         for k in winners {
-            let t = job.corr_ticket(&tel, (k / (nb * 2)) as u32, ((k / 2) % nb) as u32, (k % 2) as u8);
+            let nl = pulsar_core::telescoped::LAYERS as usize;
+            let t = job.corr_ticket(&tel, (k / (nb * nl)) as u32, ((k / nl) % nb) as u32, (k % nl) as u8);
             out.push(Tx::CorrTicket { miner: id, bytes: t.to_bytes() });
         }
     }
     out
 }
 
-/// CPU scores of one job: every main slice, and both correction layers of every block.
+/// CPU scores of one job: every main slice, and every correction layer of every block.
 pub fn cpu_scores(job: &MinerJob) -> (Vec<u64>, Vec<u64>) {
     let (ap, bp) = job.noisy_inputs();
     let main = pulsar_core::mine_cpu::all_scores(&ap, &bp, &job.seed, &job.params);

@@ -117,9 +117,14 @@ static inline void load_tiles(device const char* Ap, device const char* Bp, thre
 // (k x n), so A.B = A'.B' - L.R. `flush` is how many 32-wide K steps may accumulate in
 // float before moving to int32: chosen on the host so every partial stays within 2^24.
 // k: correction depth (0 = none). flush: 32-wide steps summed in float before int32.
-// layer: 0 = one unticketed correction (L = [A·F_L | E_L]); otherwise the telescoped split
-// point s: the correction is two ticketed layers [0, s) and [s, 2s) (Construction T).
+// layer: the width s of each Construction T layer (0 when not telescoped).
 struct Fuse { uint k; uint flush; uint layer; };
+
+// Construction T (pulsar_core::telescoped): the correction is int8 limb layers of depth s,
+// L8 = [hi(X1) | lo(X1) | E_L | E_L] (n x 4s) and R8 = [F_R ; F_R ; hi(W2) ; lo(W2)] (4s x n),
+// weighted 128, 1, 128, 1. Specialized as its own pipeline: register allocation covers every
+// path in a kernel, so the unticketed path's wide accumulator would otherwise cost occupancy.
+constant bool TELESCOPED [[function_constant(0)]];
 
 // One threadgroup = one 64x64 output block; it walks every chunk l, scoring each slice,
 // and (optionally) keeps exact int32 totals so the noisy or the useful product comes out.
@@ -135,6 +140,8 @@ kernel void mine(device const char* Ap [[buffer(0)]],
                  constant Fuse& fuse [[buffer(9)]],
                  constant uint* seed2w [[buffer(10)]],
                  device uint2* cscores [[buffer(11)]],
+                 device const char* L8 [[buffer(12)]],
+                 device const char* R8 [[buffer(13)]],
                  uint2 tg [[threadgroup_position_in_grid]],
                  uint tid [[thread_index_in_threadgroup]],
                  uint sg [[simdgroup_index_in_threadgroup]],
@@ -197,15 +204,69 @@ kernel void mine(device const char* Ap [[buffer(0)]],
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 
-    // Useful product: subtract L.R for this block before the one write of C. Telescoped,
-    // the correction is two layers, each summed exactly on its own, folded and hashed under
-    // the second seed like any chunk, then subtracted.
-    if (write_c != 0u && fuse.k != 0u) {
+    if (TELESCOPED && write_c != 0u) {
+        // Each limb layer is summed exactly in float on its own, folded and hashed under the
+        // second seed like a chunk, then weighted into the totals.
+        uint layers = fuse.k / fuse.layer;
+        for (uint layer = 0; layer < layers; layer++) {
+            simdgroup_float8x8 acc[4][4];
+            UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++)
+                acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+            for (uint k0 = layer * fuse.layer; k0 < (layer + 1) * fuse.layer; k0 += BK) {
+                for (uint e = tid; e < (BM * BK) / 4; e += THREADS) {
+                    uint rr = e / (BK / 4), cc = (e % (BK / 4)) * 4;
+                    *(threadgroup float4*)(As + rr * AS_STRIDE + cc) = float4(*(device const char4*)(L8 + (bi * BM + rr) * fuse.k + k0 + cc));
+                }
+                for (uint e = tid; e < (BK * BN) / 4; e += THREADS) {
+                    uint rr = e / (BN / 4), cc = (e % (BN / 4)) * 4;
+                    *(threadgroup float4*)(Bs + rr * BS_STRIDE + cc) = float4(*(device const char4*)(R8 + (k0 + rr) * d.n + bj * BN + cc));
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                UNROLL for (uint kk = 0; kk < BK; kk += 8) {
+                    simdgroup_float8x8 a[4], b[4];
+                    UNROLL for (uint x = 0; x < 4; x++) simdgroup_load(a[x], As + (sr + x * 8) * AS_STRIDE + kk, AS_STRIDE);
+                    UNROLL for (uint y = 0; y < 4; y++) simdgroup_load(b[y], Bs + kk * BS_STRIDE + sc + y * 8, BS_STRIDE);
+                    UNROLL for (uint x = 0; x < 4; x++)
+                        UNROLL for (uint y = 0; y < 4; y++)
+                            simdgroup_multiply_accumulate(acc[x][y], a[x], b[y], acc[x][y]);
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+            }
+            // The layer's product is −(L8·R8 over its columns).
+            int scale = layer % 2 == 0 ? 128 : 1;
+            uint fa = 0, fb = 0;
+            UNROLL for (uint x = 0; x < 4; x++) {
+                UNROLL for (uint y = 0; y < 4; y++) {
+                    thread auto& e = acc[x][y].thread_elements();
+                    UNROLL for (uint q = 0; q < 2; q++) {
+                        int v = int(e[q]);
+                        fa += fmix32(uint(-v) ^ FOLD_KEY_A);
+                        fb += fmix32(uint(-v) ^ FOLD_KEY_B);
+                        tot[x][y][q] -= scale * v;
+                    }
+                }
+            }
+            fa = simd_sum(fa);
+            fb = simd_sum(fb);
+            if (lane == 0) { red[sg][0] = fa; red[sg][1] = fb; }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (tid == 0) {
+                uint m[16];
+                UNROLL for (uint w = 0; w < 8; w++) m[w] = seed2w[w];
+                m[8] = bi; m[9] = bj; m[10] = nc + layer;
+                m[11] = red[0][0] + red[1][0] + red[2][0] + red[3][0];
+                m[12] = red[0][1] + red[1][1] + red[2][1] + red[3][1];
+                m[13] = 0u; m[14] = 0u; m[15] = 0u;
+                cscores[(bi * nb + bj) * 4 + layer] = blake3_one_block(m, 52u);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    } else if (!TELESCOPED && write_c != 0u && fuse.k != 0u) {
+        // Useful product: subtract L.R for this block before the one write of C, flushing
+        // float partials into int32 every `flush` steps so every sum stays exact.
         simdgroup_float8x8 acc[4][4];
         UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++)
             acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
-        int lay[4][4][2];
-        UNROLL for (uint x = 0; x < 4; x++) UNROLL for (uint y = 0; y < 4; y++) { lay[x][y][0] = 0; lay[x][y][1] = 0; }
         uint steps = 0;
         for (uint k0 = 0; k0 < fuse.k; k0 += BK) {
             for (uint e = tid; e < (BM * BK) / 4; e += THREADS) {
@@ -227,52 +288,16 @@ kernel void mine(device const char* Ap [[buffer(0)]],
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
             steps++;
-            bool layer_end = fuse.layer != 0u && (k0 + BK == fuse.layer || k0 + BK >= fuse.k);
-            if (steps == fuse.flush || k0 + BK >= fuse.k || layer_end) {
+            if (steps == fuse.flush || k0 + BK >= fuse.k) {
                 UNROLL for (uint x = 0; x < 4; x++) {
                     UNROLL for (uint y = 0; y < 4; y++) {
                         thread auto& e = acc[x][y].thread_elements();
-                        lay[x][y][0] += int(e[0]);
-                        lay[x][y][1] += int(e[1]);
+                        tot[x][y][0] -= int(e[0]);
+                        tot[x][y][1] -= int(e[1]);
                         acc[x][y] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
                     }
                 }
                 steps = 0;
-            }
-            if (layer_end) {
-                // The layer's product is −(L·R over its columns): fold it as a chunk is folded.
-                uint fa = 0, fb = 0;
-                UNROLL for (uint x = 0; x < 4; x++) {
-                    UNROLL for (uint y = 0; y < 4; y++) {
-                        UNROLL for (uint q = 0; q < 2; q++) {
-                            uint v = uint(-lay[x][y][q]);
-                            fa += fmix32(v ^ FOLD_KEY_A);
-                            fb += fmix32(v ^ FOLD_KEY_B);
-                        }
-                    }
-                }
-                {
-                    fa = simd_sum(fa);
-                    fb = simd_sum(fb);
-                    if (lane == 0) { red[sg][0] = fa; red[sg][1] = fb; }
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                    if (tid == 0) {
-                        uint which = k0 + BK == fuse.layer ? 0u : 1u;
-                        uint m[16];
-                        UNROLL for (uint w = 0; w < 8; w++) m[w] = seed2w[w];
-                        m[8] = bi; m[9] = bj; m[10] = nc + which;
-                        m[11] = red[0][0] + red[1][0] + red[2][0] + red[3][0];
-                        m[12] = red[0][1] + red[1][1] + red[2][1] + red[3][1];
-                        m[13] = 0u; m[14] = 0u; m[15] = 0u;
-                        cscores[(bi * nb + bj) * 2 + which] = blake3_one_block(m, 52u);
-                    }
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                }
-            }
-            if (layer_end || (fuse.layer == 0u && k0 + BK >= fuse.k)) {
-                UNROLL for (uint x = 0; x < 4; x++)
-                    UNROLL for (uint y = 0; y < 4; y++)
-                        UNROLL for (uint q = 0; q < 2; q++) { tot[x][y][q] -= lay[x][y][q]; lay[x][y][q] = 0; }
             }
         }
     }
@@ -421,4 +446,38 @@ kernel void pi_right(device const char* FRT [[buffer(0)]],
     uint y = gid.x, q = gid.y;
     if (y >= d.n || q >= d.k) return;
     R[(d.k + q) * d.n + y] -= short(FRT[y * d.k + inv[q]]);
+}
+
+// Construction T limbs from the int16 layers: v = 128·hi + lo with lo in [-64, 63].
+// L8 = [hi(X1) | lo(X1) | E_L | E_L] (n x 4s) from L = [X1 | E_L] (row stride d.sp).
+kernel void limbs_left(device const short* L [[buffer(0)]],
+                       device char* L8 [[buffer(1)]],
+                       constant Rect& d [[buffer(2)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    uint q = gid.x, x = gid.y;
+    if (x >= d.m || q >= d.k) return;
+    int v = L[x * d.sp + q];
+    int lo = ((v + 64) & 127) - 64;
+    uint row = x * 4 * d.k;
+    L8[row + q] = char((v - lo) >> 7);
+    L8[row + d.k + q] = char(lo);
+    char el = char(L[x * d.sp + d.k + q]);
+    L8[row + 2 * d.k + q] = el;
+    L8[row + 3 * d.k + q] = el;
+}
+
+// R8 = [F_R ; F_R ; hi(W2) ; lo(W2)] (4s x n) from R = [F_R ; W2].
+kernel void limbs_right(device const short* R [[buffer(0)]],
+                        device char* R8 [[buffer(1)]],
+                        constant Rect& d [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    uint y = gid.x, q = gid.y;
+    if (y >= d.n || q >= d.k) return;
+    char f = char(R[q * d.n + y]);
+    R8[q * d.n + y] = f;
+    R8[(d.k + q) * d.n + y] = f;
+    int v = R[(d.k + q) * d.n + y];
+    int lo = ((v + 64) & 127) - 64;
+    R8[(2 * d.k + q) * d.n + y] = char((v - lo) >> 7);
+    R8[(3 * d.k + q) * d.n + y] = char(lo);
 }
