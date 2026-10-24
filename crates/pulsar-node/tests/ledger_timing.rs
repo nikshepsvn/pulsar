@@ -77,3 +77,21 @@ fn routing_waits_for_later_vrfs_and_refunds_count_blocks_not_time() {
     assert_eq!(l.jobs[&job].status, JobStatus::Refunded);
     assert_eq!(l.accounts[poster as usize].balance, balance + 1_000);
 }
+
+#[test]
+fn a_slash_reaches_every_committee_that_is_frozen_but_not_yet_in_use() {
+    let g = genesis();
+    let mut l = Ledger::genesis(&g);
+    let signed = |block: Hash| {
+        let sig = identity(2).key.sign(&vote_message(VoteKind::Notarize, 3, &block));
+        Vote { kind: VoteKind::Notarize, view: 3, block, voter: 2, sig }
+    };
+    let evidence = Tx::Evidence(Evidence::DoubleVote(signed([1; 32]), signed([2; 32])));
+    let events = apply(&g, &mut l, 5, vec![evidence]);
+    assert!(events.iter().any(|e| matches!(e, LedgerEvent::Slashed { validator: 2, .. })));
+    // Orbit 0 is in use and orbit 1 may already be voting: both keep it, as before the
+    // freeze. Orbit 2 was frozen early; it must not.
+    assert!(l.committee(1).unwrap().index_of(2).is_some());
+    assert!(l.committee(2).unwrap().index_of(2).is_none());
+    assert_eq!(l.committee(2).unwrap().total, 30_000);
+}

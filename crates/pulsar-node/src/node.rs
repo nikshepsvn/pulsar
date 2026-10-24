@@ -205,8 +205,13 @@ impl Node {
 
     // ---------------------------------------------------------------- helpers
 
+    /// The committee for `view`, once its orbit's beacon is fixed too. Committees are frozen
+    /// two orbits ahead but slashes still reach them until then; from the beacon on they
+    /// never change, so every node tallies a view against the same weights.
     fn committee(&self, view: View) -> Option<&Committee> {
-        self.ledger.committee(self.params.orbit_of(view))
+        let o = self.params.orbit_of(view);
+        self.ledger.beacon(o)?;
+        self.ledger.committee(o)
     }
 
     pub fn leader(&self, view: View) -> Option<ValidatorId> {
@@ -829,6 +834,10 @@ impl Node {
     }
 
     fn on_handoff(&mut self, h: HandoffVote) {
+        // committee(orbit+1) is final only once beacon(orbit+1) is fixed (slashes stop there).
+        if self.ledger.beacon(h.orbit + 1).is_none() {
+            return;
+        }
         let (Some(cur), Some(next)) = (self.ledger.committee(h.orbit).cloned(), self.ledger.committee(h.orbit + 1).cloned()) else { return };
         let ticket_root = self.ledger.ticket_roots.get(&h.orbit.saturating_sub(1)).copied().unwrap_or([0; 32]);
         if h.digest != handoff_digest(h.orbit, &committee_root(&next.members), &ticket_root) || self.handoff_certs.contains_key(&h.orbit) {

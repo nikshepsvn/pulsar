@@ -508,6 +508,14 @@ impl Ledger {
         }
         val.slashed = true;
         self.burned += burned;
+        // Committees are frozen two orbits ahead; drop the slashed validator from the ones
+        // not yet in use, so the freeze doesn't lengthen how long it keeps its vote. This is
+        // deterministic: a node only acts in orbit k+2 after finalizing every block of orbit
+        // k, this one included. (The orbit in use and the next one keep it, as before.)
+        for c in self.committees.range_mut(self.known_orbit + 1..).map(|(_, c)| c) {
+            c.members.retain(|m| m.id != v);
+            c.total = c.members.iter().map(|m| m.weight).sum();
+        }
         vec![LedgerEvent::Slashed { validator: v, burned, reason }]
     }
 
