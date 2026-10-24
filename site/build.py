@@ -75,15 +75,18 @@ def devnet_values() -> dict[str, str]:
 
 
 def gpu_values() -> dict[str, str]:
-    g = load("m0_gpu_n4096.json")
+    # Ratios of minimum times, as in the paper's Table 2: each configuration's least-disturbed run.
+    g = load("m0_gpu_n4096.json")["min_of_samples"]
     mine = 100 * g["overhead_mine_vs_gemm"]
     whole, frac = f"{mine:.1f}".split(".")
     return {
-        "gpu.gemm_ms": f'{g["gemm_baseline_ms"]:.1f}',
+        "gpu.gemm_ms": f'{g["gemm_ms"]:.1f}',
         "gpu.mine_pct": f"{mine:.1f}",
         "gpu.mine_whole": whole,
         "gpu.mine_frac": frac,
         "gpu.useful_pct": f'{100 * g["overhead_useful_vs_gemm"]:.1f}',
+        # Construction T: useful vs a miner that already knows its product, per ticket.
+        "gpu.tele_gap_pct": f'{100 * (load("m0_telescoped_n4096.json")["telescoped"]["ratios_median"]["vs_known_product_miner"] - 1):.1f}',
     }
 
 

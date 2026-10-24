@@ -392,6 +392,7 @@ details[open] .chev { transform: rotate(180deg); }
           <dt>Plain multiply, Apple M3 GPU</dt><dd>{{gpu.gemm_ms}} ms</dd>
           <dt>Extra time to mine tickets</dt><dd>+{{gpu.mine_pct}}%</dd>
           <dt>Extra to also return A·B, noise removed in the same pass</dt><dd>+{{gpu.useful_pct}}%</dd>
+          <dt>Useful vs pure mining per ticket, once the noise correction is mined too</dt><dd>+{{gpu.tele_gap_pct}}%</dd>
         </dl>
       </div>
       <div class="frag" data-frag data-ui>
