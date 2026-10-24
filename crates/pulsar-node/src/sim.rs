@@ -377,7 +377,7 @@ impl Sim {
         let i = ((orbit + turn) % n as u64) as usize;
         if let Some((o, input)) = self.nodes[i].ledger.pending_beacon().filter(|(o, _)| *o == orbit) {
             let output = pulsar_crypto::vdf::evaluate(&input, self.cfg.params.vdf_steps);
-            let outs = self.nodes[i].submit_tx(self.now, Tx::Beacon { orbit: o, output });
+            let outs = self.nodes[i].post_beacon(self.now, o, output);
             self.dispatch(i, outs);
         }
         self.push(self.now + self.cfg.vdf_delay_ms, Event::Beacon { orbit, turn: turn + 1 });

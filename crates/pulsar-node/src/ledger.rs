@@ -512,8 +512,23 @@ impl Ledger {
         self.vdf_inputs.iter().find(|(o, _)| !self.vdf_outputs.contains_key(o)).map(|(o, i)| (*o, *i))
     }
 
-    /// Everything that makes a beacon output acceptable, without changing state. Cheap
-    /// refusals come first; the check itself costs one squaring per step.
+    /// A beacon post's cheap checks: the orbit still needs an output, and a validator signed
+    /// the post.
+    pub fn check_beacon_poster(&self, orbit: u64, output: &[u8; 16], poster: ValidatorId, sig: &[u8; 96]) -> Result<(), String> {
+        if self.vdf_outputs.contains_key(&orbit) {
+            return Err("beacon output already posted".into());
+        }
+        if !self.vdf_inputs.contains_key(&orbit) {
+            return Err("no VDF input for this orbit".into());
+        }
+        let val = self.validators.get(poster as usize).ok_or("unknown poster")?;
+        if !bls::verify(&val.pk, &beacon_post_message(orbit, output), sig) {
+            return Err("bad beacon signature".into());
+        }
+        Ok(())
+    }
+
+    /// The costly check: one squaring per VDF step.
     pub fn check_beacon(&self, orbit: u64, output: &[u8; 16]) -> Result<(), String> {
         if self.vdf_outputs.contains_key(&orbit) {
             return Err("beacon output already posted".into());
@@ -525,7 +540,8 @@ impl Ledger {
         Ok(())
     }
 
-    fn post_beacon(&mut self, orbit: u64, output: &[u8; 16]) -> Result<Vec<LedgerEvent>, String> {
+    fn post_beacon(&mut self, orbit: u64, output: &[u8; 16], poster: ValidatorId, sig: &[u8; 96]) -> Result<Vec<LedgerEvent>, String> {
+        self.check_beacon_poster(orbit, output, poster, sig)?;
         self.check_beacon(orbit, output)?;
         self.vdf_outputs.insert(orbit, *output);
         Ok(vec![])
@@ -737,7 +753,7 @@ impl Ledger {
             Tx::JobFraud { job, challenger, row, sig } => self.job_fraud(job, *challenger, row, sig),
             Tx::Seal(seal) => self.seal(seal, orbit),
             Tx::Evidence(ev) => self.evidence(ev),
-            Tx::Beacon { orbit, output } => self.post_beacon(*orbit, output),
+            Tx::Beacon { orbit, output, poster, sig } => self.post_beacon(*orbit, output, *poster, sig),
         }
     }
 

@@ -19,7 +19,7 @@ use pulsar_core::matrix::sample_matrix;
 use pulsar_core::ticket::MinerJob;
 use pulsar_crypto::bls;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TimerKind {
@@ -166,6 +166,10 @@ pub struct Node {
     mempool_seen: HashSet<Hash>,
     /// Tickets that failed for good (bounded), so a resent forgery is not verified again.
     bad_tickets: HashSet<Hash>,
+    /// (orbit, validator) pairs whose beacon post got its one VDF check, and orbits whose
+    /// output this node already holds: anything more is refused without the check.
+    beacon_tries: BTreeSet<(u64, ValidatorId)>,
+    beacon_known: BTreeSet<u64>,
     final_txs: HashSet<Hash>,
     submitted: HashMap<Hash, u64>,
     seats: HashMap<u64, SeatSecret>,
@@ -308,6 +312,8 @@ impl Node {
             mempool: VecDeque::new(),
             mempool_seen: HashSet::new(),
             bad_tickets: HashSet::new(),
+            beacon_tries: BTreeSet::new(),
+            beacon_known: BTreeSet::new(),
             final_txs: HashSet::new(),
             submitted: HashMap::new(),
             seats: HashMap::new(),
@@ -997,6 +1003,31 @@ impl Node {
 
     // ---------------------------------------------------------------- mempool
 
+    /// A beacon post before it is kept or relayed. The VDF check costs tens of milliseconds,
+    /// so it runs at most once per validator and orbit, only after the signature (so a forger
+    /// can't spend a validator's try), and not at all once this node holds a valid output.
+    fn check_beacon_post(&mut self, orbit: u64, output: &[u8; 16], poster: ValidatorId, sig: &[u8; 96]) -> Result<(), String> {
+        if self.beacon_known.contains(&orbit) {
+            return Err("beacon output already known".into());
+        }
+        self.ledger.check_beacon_poster(orbit, output, poster, sig)?;
+        if !self.beacon_tries.insert((orbit, poster)) {
+            return Err("one beacon try per validator and orbit".into());
+        }
+        let done = self.ledger.known_orbit;
+        self.beacon_tries.retain(|(o, _)| *o >= done);
+        self.beacon_known.retain(|o| *o >= done);
+        self.ledger.check_beacon(orbit, output)?;
+        self.beacon_known.insert(orbit);
+        Ok(())
+    }
+
+    /// Post a beacon VDF output this node evaluated.
+    pub fn post_beacon(&mut self, now: u64, orbit: u64, output: [u8; 16]) -> Vec<Out> {
+        let sig = self.ident.key.sign(&beacon_post_message(orbit, &output));
+        self.submit_tx(now, Tx::Beacon { orbit, output, poster: self.id, sig })
+    }
+
     /// Keep a transaction for inclusion; false if it is known, final or an invalid ticket.
     fn add_tx(&mut self, tx: Tx) -> bool {
         let h = tx_hash(&tx);
@@ -1011,9 +1042,7 @@ impl Node {
         let checked = match &tx {
             Tx::Ticket { miner, bytes } => Some(self.ledger.check_ticket(*miner, bytes, orbit)),
             Tx::CorrTicket { miner, bytes } => Some(self.ledger.check_corr_ticket(*miner, bytes, orbit)),
-            // A beacon output is checked once here, so a bad one is never relayed or included,
-            // and a repeat costs a lookup.
-            Tx::Beacon { orbit, output } => Some(self.ledger.check_beacon(*orbit, output).map(|_| h)),
+            Tx::Beacon { orbit, output, poster, sig } => Some(self.check_beacon_post(*orbit, output, *poster, sig).map(|_| h)),
             _ => None,
         };
         if let Some(checked) = checked {

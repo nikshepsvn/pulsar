@@ -175,8 +175,16 @@ pub enum Tx {
     /// A winning slice of a routed job's correction layer (Construction T): the job's noise
     /// correction is mined work too.
     CorrTicket { miner: ValidatorId, bytes: Vec<u8> },
-    /// The VDF output that fixes an orbit's beacon. Anyone may post it; the ledger checks it.
-    Beacon { orbit: u64, output: [u8; 16] },
+    /// The VDF output that fixes an orbit's beacon, posted and signed by a validator. The
+    /// signature only rate-limits the costly check (one try per validator and orbit); the
+    /// output is valid whoever posts it.
+    Beacon {
+        orbit: u64,
+        output: [u8; 16],
+        poster: ValidatorId,
+        #[serde(with = "BigArray")]
+        sig: SigBytes,
+    },
     /// A validator's declaration of the whitelisted models it serves (replaces the last one).
     ServeModels {
         validator: ValidatorId,
@@ -257,6 +265,13 @@ pub struct RowOpening {
     pub index: u32,
     pub row: Vec<i32>,
     pub path: Vec<Hash>,
+}
+
+pub fn beacon_post_message(orbit: u64, output: &[u8; 16]) -> Vec<u8> {
+    let mut m = b"pulsar v1 beacon output".to_vec();
+    m.extend_from_slice(&orbit.to_le_bytes());
+    m.extend_from_slice(output);
+    m
 }
 
 pub fn serve_models_message(validator: ValidatorId, seq: u64, models: &[u32]) -> Vec<u8> {

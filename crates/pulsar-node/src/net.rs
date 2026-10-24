@@ -104,6 +104,7 @@ enum Input {
     Timer(TimerKind),
     LocalTx(Tx),
     JobMined(MinedJob),
+    BeaconOutput { orbit: u64, output: [u8; 16] },
 }
 
 /// Largest frame a peer may send: a full block of tickets is ~13 MB, so 32 MB is ample.
@@ -313,7 +314,7 @@ fn spawn_beacon_worker(steps: u64, ctx: BeaconCtx, inbox: mpsc::UnboundedSender<
             match work {
                 Some((orbit, input, start)) if now_ms() >= start && done.insert(orbit) => {
                     let output = pulsar_crypto::vdf::evaluate(&input, steps);
-                    let _ = inbox.send(Input::LocalTx(Tx::Beacon { orbit, output }));
+                    let _ = inbox.send(Input::BeaconOutput { orbit, output });
                 }
                 _ => std::thread::sleep(Duration::from_millis(50)),
             }
@@ -420,6 +421,7 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
                     Input::Timer(k) => node.on_timer(now, k),
                     Input::LocalTx(tx) => node.submit_tx(now, tx),
                     Input::JobMined(m) => node.job_mined(now, m),
+                    Input::BeaconOutput { orbit, output } => node.post_beacon(now, orbit, output),
                 };
                 handler_us += t0.elapsed().as_micros() as u64;
                 send_outs(outs, &inbox_tx);
