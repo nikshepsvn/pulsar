@@ -11,9 +11,9 @@
         "Slashed { validator: 9, burned: 7497, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 2908,
-        "max": 314,
-        "p50": 247,
+        "count": 2909,
+        "max": 315,
+        "p50": 246,
         "p90": 278,
         "p99": 307
       },
@@ -23,9 +23,9 @@
       "liveness_vs_baseline": 0.9577836411609498,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 187,
-      "second_half_vs_baseline": 0.9739583333333334
+      "second_half_vs_baseline": 0.9790575916230366
     },
     {
       "attack": "equivocate",
@@ -34,25 +34,25 @@
       "beyond_stated_threshold": false,
       "duration_ms": 60000,
       "evidence_events": [
-        "Slashed { validator: 9, burned: 12984, reason: \"consensus double vote\" }",
-        "Slashed { validator: 8, burned: 10996, reason: \"consensus double vote\" }"
+        "Slashed { validator: 9, burned: 10992, reason: \"consensus double vote\" }",
+        "Slashed { validator: 8, burned: 9996, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 2888,
-        "max": 315,
+        "count": 2887,
+        "max": 316,
         "p50": 245,
         "p90": 278,
-        "p99": 307
+        "p99": 306
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 361,
+      "honest_min_height": 360,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.9525065963060686,
+      "liveness_vs_baseline": 0.9498680738786279,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 187,
-      "second_half_vs_baseline": 0.9739583333333334
+      "second_half_vs_baseline": 0.9790575916230366
     },
     {
       "attack": "equivocate",
@@ -62,24 +62,24 @@
       "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 8, burned: 16498, reason: \"consensus double vote\" }",
-        "Slashed { validator: 9, burned: 19498, reason: \"consensus double vote\" }"
+        "Slashed { validator: 9, burned: 17498, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 2693,
-        "max": 318,
+        "count": 2698,
+        "max": 315,
         "p50": 251,
-        "p90": 281,
+        "p90": 280,
         "p99": 309
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 336,
+      "honest_min_height": 337,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.8865435356200527,
+      "liveness_vs_baseline": 0.8891820580474934,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 181,
-      "second_half_vs_baseline": 0.9427083333333334
+      "second_half_vs_baseline": 0.9476439790575916
     },
     {
       "attack": "equivocate",
@@ -90,10 +90,10 @@
       "evidence_events": [],
       "finality_ms": {
         "count": 16,
-        "max": 429,
-        "p50": 345,
+        "max": 435,
+        "p50": 351,
         "p90": 411,
-        "p99": 429
+        "p99": 435
       },
       "honest_baseline_height": 379,
       "honest_min_height": 2,
@@ -101,7 +101,7 @@
       "liveness_vs_baseline": 0.005277044854881266,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 0,
       "second_half_vs_baseline": 0.0
     },
@@ -113,21 +113,21 @@
       "duration_ms": 60000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 2160,
+        "count": 2156,
         "max": 326,
         "p50": 267,
         "p90": 300,
         "p99": 320
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 270,
+      "honest_min_height": 269,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.712401055408971,
+      "liveness_vs_baseline": 0.7097625329815304,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 142,
-      "second_half_vs_baseline": 0.7395833333333334
+      "second_half_vs_baseline": 0.743455497382199
     },
     {
       "attack": "silent",
@@ -137,11 +137,11 @@
       "duration_ms": 60000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 1904,
-        "max": 328,
+        "count": 1906,
+        "max": 325,
         "p50": 268,
-        "p90": 301,
-        "p99": 322
+        "p90": 302,
+        "p99": 320
       },
       "honest_baseline_height": 379,
       "honest_min_height": 238,
@@ -149,9 +149,9 @@
       "liveness_vs_baseline": 0.6279683377308707,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
-      "second_half_blocks": 131,
-      "second_half_vs_baseline": 0.6822916666666666
+      "second_half_baseline": 191,
+      "second_half_blocks": 132,
+      "second_half_vs_baseline": 0.6910994764397905
     },
     {
       "attack": "silent",
@@ -162,10 +162,10 @@
       "evidence_events": [],
       "finality_ms": {
         "count": 1512,
-        "max": 441,
+        "max": 439,
         "p50": 353,
-        "p90": 394,
-        "p99": 430
+        "p90": 392,
+        "p99": 429
       },
       "honest_baseline_height": 379,
       "honest_min_height": 189,
@@ -173,9 +173,9 @@
       "liveness_vs_baseline": 0.49868073878627966,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 119,
-      "second_half_vs_baseline": 0.6197916666666666
+      "second_half_vs_baseline": 0.6230366492146597
     },
     {
       "attack": "silent",
@@ -197,7 +197,7 @@
       "liveness_vs_baseline": 0.0,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 0,
       "second_half_vs_baseline": 0.0
     },
@@ -208,25 +208,25 @@
       "beyond_stated_threshold": false,
       "duration_ms": 60000,
       "evidence_events": [
-        "Slashed { validator: 8, burned: 13491, reason: \"consensus double vote\" }",
-        "Slashed { validator: 9, burned: 12489, reason: \"consensus double vote\" }"
+        "Slashed { validator: 8, burned: 9492, reason: \"consensus double vote\" }",
+        "Slashed { validator: 9, burned: 10495, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 144,
-        "max": 4552,
+        "count": 152,
+        "max": 11014,
         "p50": 2310,
-        "p90": 4440,
-        "p99": 4549
+        "p90": 4501,
+        "p99": 10978
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 18,
+      "honest_min_height": 19,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.047493403693931395,
+      "liveness_vs_baseline": 0.05013192612137203,
       "network_adversary": "delays honest cross-half messages by 2000 ms",
       "safety_violations": 0,
-      "second_half_baseline": 192,
-      "second_half_blocks": 8,
-      "second_half_vs_baseline": 0.041666666666666664
+      "second_half_baseline": 191,
+      "second_half_blocks": 9,
+      "second_half_vs_baseline": 0.04712041884816754
     },
     {
       "attack": "equivocate",
@@ -235,15 +235,15 @@
       "beyond_stated_threshold": false,
       "duration_ms": 60000,
       "evidence_events": [
-        "Slashed { validator: 9, burned: 15982, reason: \"consensus double vote\" }",
-        "Slashed { validator: 8, burned: 17986, reason: \"consensus double vote\" }"
+        "Slashed { validator: 9, burned: 12990, reason: \"consensus double vote\" }",
+        "Slashed { validator: 8, burned: 15985, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
         "count": 160,
-        "max": 8560,
+        "max": 8582,
         "p50": 2313,
-        "p90": 4509,
-        "p99": 8536
+        "p90": 4507,
+        "p99": 8556
       },
       "honest_baseline_height": 379,
       "honest_min_height": 20,
@@ -251,9 +251,9 @@
       "liveness_vs_baseline": 0.052770448548812667,
       "network_adversary": "delays honest cross-half messages by 2000 ms",
       "safety_violations": 0,
-      "second_half_baseline": 192,
+      "second_half_baseline": 191,
       "second_half_blocks": 10,
-      "second_half_vs_baseline": 0.052083333333333336
+      "second_half_vs_baseline": 0.05235602094240838
     },
     {
       "attack": "equivocate",
@@ -266,21 +266,21 @@
         "Slashed { validator: 9, burned: 19500, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 128,
-        "max": 10597,
-        "p50": 2323,
-        "p90": 6851,
-        "p99": 10596
+        "count": 120,
+        "max": 19039,
+        "p50": 2330,
+        "p90": 16834,
+        "p99": 19036
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 16,
+      "honest_min_height": 15,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.04221635883905013,
+      "liveness_vs_baseline": 0.0395778364116095,
       "network_adversary": "delays honest cross-half messages by 2000 ms",
       "safety_violations": 0,
-      "second_half_baseline": 192,
-      "second_half_blocks": 7,
-      "second_half_vs_baseline": 0.036458333333333336
+      "second_half_baseline": 191,
+      "second_half_blocks": 6,
+      "second_half_vs_baseline": 0.031413612565445025
     },
     {
       "attack": "equivocate",
@@ -290,22 +290,22 @@
       "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 8, burned: 19997, reason: \"consensus double vote\" }",
-        "Slashed { validator: 9, burned: 22990, reason: \"consensus double vote\" }"
+        "Slashed { validator: 9, burned: 20994, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 188,
-        "max": 531,
-        "p50": 381,
-        "p90": 439,
-        "p99": 521
+        "count": 80,
+        "max": 522,
+        "p50": 400,
+        "p90": 488,
+        "p99": 512
       },
       "honest_baseline_height": 379,
       "honest_min_height": 10,
       "honest_slashed": 0,
       "liveness_vs_baseline": 0.026385224274406333,
       "network_adversary": "delays honest cross-half messages by 2000 ms",
-      "safety_violations": 273,
-      "second_half_baseline": 192,
+      "safety_violations": 8,
+      "second_half_baseline": 191,
       "second_half_blocks": 0,
       "second_half_vs_baseline": 0.0
     },
@@ -317,21 +317,21 @@
       "duration_ms": 300000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 13728,
-        "max": 327,
-        "p50": 221,
+        "count": 13768,
+        "max": 326,
+        "p50": 224,
         "p90": 278,
-        "p99": 314
+        "p99": 315
       },
-      "honest_baseline_height": 1908,
-      "honest_min_height": 1716,
+      "honest_baseline_height": 1902,
+      "honest_min_height": 1721,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.89937106918239,
+      "liveness_vs_baseline": 0.9048370136698213,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 953,
-      "second_half_blocks": 923,
-      "second_half_vs_baseline": 0.968520461699895
+      "second_half_baseline": 943,
+      "second_half_blocks": 918,
+      "second_half_vs_baseline": 0.9734888653234358
     },
     {
       "attack": "silent",
@@ -341,21 +341,21 @@
       "duration_ms": 300000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 13508,
-        "max": 328,
+        "count": 13520,
+        "max": 325,
         "p50": 225,
         "p90": 280,
-        "p99": 316
+        "p99": 315
       },
-      "honest_baseline_height": 1908,
-      "honest_min_height": 1688,
+      "honest_baseline_height": 1902,
+      "honest_min_height": 1690,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.8846960167714885,
+      "liveness_vs_baseline": 0.8885383806519453,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 953,
-      "second_half_blocks": 925,
-      "second_half_vs_baseline": 0.9706190975865687
+      "second_half_baseline": 943,
+      "second_half_blocks": 924,
+      "second_half_vs_baseline": 0.9798515376458112
     },
     {
       "attack": "silent",
@@ -365,21 +365,21 @@
       "duration_ms": 300000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 11354,
-        "max": 441,
-        "p50": 230,
-        "p90": 365,
-        "p99": 412
+        "count": 11012,
+        "max": 439,
+        "p50": 245,
+        "p90": 366,
+        "p99": 413
       },
-      "honest_baseline_height": 1908,
-      "honest_min_height": 1419,
+      "honest_baseline_height": 1902,
+      "honest_min_height": 1376,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.7437106918238994,
+      "liveness_vs_baseline": 0.7234490010515248,
       "network_adversary": "none",
       "safety_violations": 0,
-      "second_half_baseline": 953,
-      "second_half_blocks": 873,
-      "second_half_vs_baseline": 0.9160545645330536
+      "second_half_baseline": 943,
+      "second_half_blocks": 857,
+      "second_half_vs_baseline": 0.9088016967126193
     }
   ],
   "setup": {
