@@ -133,6 +133,8 @@ pub struct Node {
     deferred_groups: HashMap<(u8, u64), usize>,
     mempool: VecDeque<Tx>,
     mempool_seen: HashSet<Hash>,
+    /// Tickets that failed for good (bounded), so a resent forgery is not verified again.
+    bad_tickets: HashSet<Hash>,
     final_txs: HashSet<Hash>,
     submitted: HashMap<Hash, u64>,
     seats: HashMap<u64, SeatSecret>,
@@ -197,6 +199,7 @@ impl Node {
             deferred_groups: HashMap::new(),
             mempool: VecDeque::new(),
             mempool_seen: HashSet::new(),
+            bad_tickets: HashSet::new(),
             final_txs: HashSet::new(),
             submitted: HashMap::new(),
             seats: HashMap::new(),
@@ -890,7 +893,7 @@ impl Node {
     /// Keep a transaction for inclusion; false if it is known, final or an invalid ticket.
     fn add_tx(&mut self, tx: Tx) -> bool {
         let h = tx_hash(&tx);
-        if self.final_txs.contains(&h) || self.mempool_seen.contains(&h) {
+        if self.final_txs.contains(&h) || self.mempool_seen.contains(&h) || self.bad_tickets.contains(&h) {
             return false;
         }
         // A ticket is checked before it is kept or relayed: its claimed fold must win and the
@@ -899,7 +902,15 @@ impl Node {
         // failed only because this ledger lagged can arrive again.
         if let Tx::Ticket { miner, bytes } = &tx {
             let orbit = self.params.orbit_of(self.view.max(self.ledger.last_view));
-            if self.ledger.check_ticket(*miner, bytes, orbit).is_err() {
+            if let Err(reason) = self.ledger.check_ticket(*miner, bytes, orbit) {
+                // Remember definite failures so a resent forgery costs a lookup, not a
+                // verification. A beacon this ledger doesn't know yet may become valid.
+                if !reason.starts_with("stale or unknown beacon") {
+                    if self.bad_tickets.len() >= 100_000 {
+                        self.bad_tickets.clear();
+                    }
+                    self.bad_tickets.insert(h);
+                }
                 return false;
             }
         }
