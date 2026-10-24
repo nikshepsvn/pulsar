@@ -14,6 +14,13 @@
 //! frozen before orbit k−1 began, so no block whose VRF feeds beacon(k+1) can also shape
 //! the weights that beacon picks from.
 //!
+//! Leader reputation: the views between two consecutive finalized blocks were skipped
+//! (Simplex extends only past nullified views), so the ledger knows whose leader slots
+//! failed. Checkpoint k's leaders are drawn from the committee minus the validators benched
+//! by misses before checkpoint k−1 (and the slashed), as in DiemBFT v4's leader reputation.
+//! The one-checkpoint lag lets nodes agree on the bench; a node whose ledger lags uses the
+//! newest bench it has, which costs at most a view, since the ledger never checks proposers.
+//!
 //! Routing runs on the checkpoint beat. A job posted in checkpoint c is routed at the start
 //! of checkpoint c+2 or later by a running hash of block VRFs that by then holds at least
 //! half a checkpoint of blocks proposed after the job: neither its poster nor the leader
@@ -94,16 +101,31 @@ impl Committee {
 
     /// Weighted pick by a 32-byte random value (leaders, job routing).
     pub fn pick(&self, rnd: &Hash) -> ValidatorId {
-        let x = u128::from_le_bytes(rnd[..16].try_into().unwrap()) % self.total.max(1) as u128;
-        let mut acc = 0u128;
-        for m in &self.members {
-            acc += m.weight as u128;
-            if x < acc {
-                return m.id;
-            }
-        }
-        self.members.last().map(|m| m.id).unwrap_or(0)
+        pick_from(&self.members, self.total, rnd)
     }
+
+    /// Weighted pick that skips `benched` members, unless they hold half the weight or more:
+    /// misses that widespread point at the network, not at the leaders.
+    pub fn pick_unbenched(&self, rnd: &Hash, benched: &[ValidatorId]) -> ValidatorId {
+        let active: Vec<Member> = self.members.iter().filter(|m| !benched.contains(&m.id)).cloned().collect();
+        let weight: u64 = active.iter().map(|m| m.weight).sum();
+        if weight * 2 <= self.total {
+            return self.pick(rnd);
+        }
+        pick_from(&active, weight, rnd)
+    }
+}
+
+fn pick_from(members: &[Member], total: u64, rnd: &Hash) -> ValidatorId {
+    let x = u128::from_le_bytes(rnd[..16].try_into().unwrap()) % total.max(1) as u128;
+    let mut acc = 0u128;
+    for m in members {
+        acc += m.weight as u128;
+        if x < acc {
+            return m.id;
+        }
+    }
+    members.last().map(|m| m.id).unwrap_or(0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +184,13 @@ pub struct Ledger {
     /// Routed jobs by refund deadline (a `vrf_count`, i.e. a count of finalized blocks).
     pub job_deadlines: BTreeSet<(u64, Hash)>,
     pub committees: BTreeMap<u64, Committee>,
+    /// Leader reputation: the last skipped view each validator was due to lead, its strikes
+    /// (episodes of misses) since it last led a finalized block, and the validators benched
+    /// from leading, per checkpoint (the newest few are kept).
+    pub last_miss: Vec<Option<u64>>,
+    pub strikes: Vec<u32>,
+    pub benches: BTreeMap<u64, Vec<ValidatorId>>,
+    pub next_bench: u64,
     pub targets: BTreeMap<u64, u64>,
     pub tickets_in_orbit: BTreeMap<u64, Vec<Hash>>,
     pub ticket_roots: BTreeMap<u64, Hash>,
@@ -205,6 +234,10 @@ impl Ledger {
             next_beat: 0,
             job_deadlines: BTreeSet::new(),
             committees: BTreeMap::new(),
+            last_miss: vec![None; g.validators.len()],
+            strikes: vec![0; g.validators.len()],
+            benches: BTreeMap::from([(0, vec![]), (1, vec![])]),
+            next_bench: 2,
             targets: BTreeMap::new(),
             tickets_in_orbit: BTreeMap::new(),
             ticket_roots: BTreeMap::new(),
@@ -258,12 +291,67 @@ impl Ledger {
         self.params.orbit_of(view)
     }
 
+    /// Leader of `view`: a gravity-weighted pick from its orbit's committee, skipping the
+    /// validators benched for its checkpoint (or the newest bench this ledger has).
+    pub fn leader(&self, view: u64) -> Option<ValidatorId> {
+        let o = self.orbit_of(view);
+        let (c, b) = (self.committee(o)?, self.beacon(o)?);
+        let rnd = hash_of("pulsar v0 leader", &[&b, &view.to_le_bytes()]);
+        let k = self.params.checkpoint_of(view);
+        let benched = self.benches.range(..=k).next_back().map(|(_, b)| b.as_slice()).unwrap_or(&[]);
+        Some(c.pick_unbenched(&rnd, benched))
+    }
+
+    /// Record the views from the last finalized block up to `view`: each one strictly
+    /// before `view` was skipped, so its leader missed. Benches are fixed as soon as every
+    /// view before their cutoff is settled.
+    fn settle_views(&mut self, view: u64, proposer: ValidatorId) {
+        for w in self.last_view + 1..view {
+            self.fix_benches(w);
+            if let Some(l) = self.leader(w).map(|l| l as usize) {
+                // Misses before the bench catches up (two checkpoints) are one episode: an
+                // outage costs one strike, and only failing again after a return escalates.
+                let cpv = self.params.checkpoint_views;
+                if self.last_miss[l].is_none_or(|m| w >= m + 2 * cpv) {
+                    self.strikes[l] = (self.strikes[l] + 1).min(6);
+                }
+                self.last_miss[l] = Some(w);
+            }
+        }
+        self.fix_benches(view);
+        // Leading a finalized block clears the record: repeat offenders only stay out longer.
+        if let Some(s) = self.strikes.get_mut(proposer as usize) {
+            *s = 0;
+        }
+    }
+
+    /// Bench of checkpoint k: the slashed, and validators whose last missed slot falls in
+    /// the `bench_checkpoints · 2^(strikes−1)` checkpoints before k−1. Fixed once views up to
+    /// (k−1)·cpv are settled.
+    fn fix_benches(&mut self, view: u64) {
+        let cpv = self.params.checkpoint_views;
+        while (self.next_bench - 1) * cpv <= view {
+            let k = self.next_bench;
+            let benched_at = |id: usize| {
+                let span = self.params.bench_checkpoints << self.strikes[id].saturating_sub(1);
+                self.last_miss[id].is_some_and(|m| m >= (k - 1).saturating_sub(span) * cpv)
+            };
+            let benched = self.validators.iter().filter(|v| v.slashed || benched_at(v.id as usize)).map(|v| v.id).collect();
+            self.benches.insert(k, benched);
+            self.next_bench += 1;
+            while self.benches.len() > 16 {
+                self.benches.pop_first();
+            }
+        }
+    }
+
     pub fn apply_block(&mut self, block: &Block) -> Vec<LedgerEvent> {
         let mut events = Vec::new();
         let orbit = self.orbit_of(block.header.view);
         while self.known_orbit <= orbit {
             events.extend(self.start_orbit(self.known_orbit));
         }
+        self.settle_views(block.header.view, block.header.proposer);
         // Beats run before this block's VRF is mixed in, so a beat sees only earlier blocks.
         let checkpoint = self.params.checkpoint_of(block.header.view);
         while self.next_beat <= checkpoint {

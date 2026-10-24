@@ -33,7 +33,12 @@ pub struct ChainParams {
     /// Finalized blocks after routing that a job may stay open before the fee is refunded.
     /// Counted in blocks, not time, so a stall can't refund a job its server never saw.
     pub job_timeout_blocks: u64,
+    /// Base view timeout. A node doubles it (up to 8×) when a view it voted for fails to
+    /// certify in time and trims it 10% per notarized view, so it outgrows an unknown delay.
     pub view_timeout_ms: u64,
+    /// Checkpoints a leader stays benched after a view it led was skipped (leader
+    /// reputation), doubled for each further strike until it next leads a finalized block.
+    pub bench_checkpoints: u64,
     pub min_block_ms: u64,
     pub max_txs_per_block: usize,
     pub slice: SliceParams,
@@ -56,6 +61,7 @@ impl ChainParams {
             job_bonus: 50,
             job_timeout_blocks: 150,
             view_timeout_ms: 1_500,
+            bench_checkpoints: 10,
             min_block_ms: 150,
             max_txs_per_block: 400,
             slice: SliceParams { n: 512, t: 64, r: 256, s: 257, noise: NoiseKind::PermPath },

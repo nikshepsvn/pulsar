@@ -4,6 +4,11 @@
 //! Spin (fast clock) is a Simplex-style BFT protocol weighted by gravity:
 //!   leader proposes (hop 1) → notarize votes (hop 2, block is in) → finalize votes (hop 3).
 //! A view that stalls past its timeout is nullified and the next leader takes over.
+//! Three liveness rules sit on top, none of which safety depends on:
+//!   - a view whose notarize votes leave no block a quorum is nullified at once;
+//!   - leaders whose views were skipped are benched by the ledger (leader reputation);
+//!   - the timeout doubles when a view this node voted for fails to certify in time, and
+//!     shrinks as views succeed again.
 
 use crate::jury::{self, SeatSecret};
 use crate::ledger::{Committee, JobStatus, Ledger, LedgerEvent};
@@ -140,6 +145,8 @@ pub struct Node {
     served_jobs: HashSet<Hash>,
     pub metrics: Metrics,
     pub now_ms: u64,
+    /// Current view timeout (see `ChainParams::view_timeout_ms`).
+    timeout_ms: u64,
 }
 
 fn genesis_header() -> Header {
@@ -198,6 +205,7 @@ impl Node {
             served_jobs: HashSet::new(),
             metrics: Metrics::default(),
             now_ms: 0,
+            timeout_ms: genesis.params.view_timeout_ms,
         };
         n.draw_seats_for(1);
         n
@@ -215,9 +223,7 @@ impl Node {
     }
 
     pub fn leader(&self, view: View) -> Option<ValidatorId> {
-        let o = self.params.orbit_of(view);
-        let (c, b) = (self.ledger.committee(o)?, self.ledger.beacon(o)?);
-        Some(c.pick(&hash_of("pulsar v0 leader", &[&b, &view.to_le_bytes()])))
+        self.ledger.leader(view)
     }
 
     fn in_committee(&self, view: View) -> bool {
@@ -327,7 +333,7 @@ impl Node {
             return;
         }
         self.view = v;
-        out.push(Out::Timer { at_ms: self.now_ms + self.params.view_timeout_ms, kind: TimerKind::ViewTimeout(v) });
+        out.push(Out::Timer { at_ms: self.now_ms + self.timeout_ms, kind: TimerKind::ViewTimeout(v) });
         if self.leader(v) == Some(self.id) {
             let parent_time = self.best_parent(v).and_then(|(_, h)| self.blocks.get(&h)).map(|b| b.header.time_ms).unwrap_or(0);
             let at = self.now_ms.max(parent_time + self.params.min_block_ms);
@@ -339,10 +345,17 @@ impl Node {
         if self.view != v || self.notarized.contains_key(&v) {
             return;
         }
+        // A view this node voted for still didn't certify in time: the network may be
+        // slower than the timeout assumes, so wait longer from now on. A view with no
+        // proposal says nothing about the network (its leader is benched instead).
+        let s = self.sent.get(&v);
+        if s.is_some_and(|s| !s.nullify && !s.notarize.is_empty()) {
+            self.timeout_ms = (self.timeout_ms * 2).min(self.params.view_timeout_ms * 8);
+        }
         let mut queue = VecDeque::new();
         self.send_vote(VoteKind::Nullify, v, [0; 32], out, &mut queue);
         // Re-arm so a stuck view keeps re-broadcasting its nullify until it resolves.
-        out.push(Out::Timer { at_ms: self.now_ms + self.params.view_timeout_ms, kind: TimerKind::ViewTimeout(v) });
+        out.push(Out::Timer { at_ms: self.now_ms + self.timeout_ms, kind: TimerKind::ViewTimeout(v) });
         while let Some(m) = queue.pop_front() {
             self.handle(m, out);
         }
@@ -425,10 +438,15 @@ impl Node {
             return;
         };
         let hash = block.header.hash();
-        if self.blocks.contains_key(&hash) || block.header.proposer != leader || block.header.tx_root != tx_root(&block.txs) {
+        // A certified block is taken from any committee member: a quorum already voted for
+        // it, and a node whose lagging ledger expects another leader must still follow.
+        let certified = [VoteKind::Notarize, VoteKind::Finalize].iter().any(|k| self.relayed.contains(&(v, *k, hash)));
+        if self.blocks.contains_key(&hash) || (block.header.proposer != leader && !certified) || block.header.tx_root != tx_root(&block.txs) {
             return;
         }
-        let pk = &self.committee(v).unwrap().members[self.committee(v).unwrap().index_of(leader).unwrap()].pk;
+        let c = self.committee(v).unwrap();
+        let Some(i) = c.index_of(block.header.proposer) else { return };
+        let pk = &c.members[i].pk;
         let orbit = self.params.orbit_of(v);
         let beacon_ok = self.ledger.beacon(orbit).map(|b| bls::verify(pk, &beacon_vrf_message(orbit, v, &b), &block.header.beacon_vrf)).unwrap_or(false);
         if !beacon_ok || !bls::verify(pk, &hash, &sig) {
@@ -463,9 +481,10 @@ impl Node {
             return;
         }
         let candidates = self.proposals.get(&v).cloned().unwrap_or_default();
+        let leader = self.leader(v);
         for h in candidates {
             let header = self.blocks[&h].header.clone();
-            if !self.header_ok(&header) || !self.parent_ok(&header) {
+            if Some(header.proposer) != leader || !self.header_ok(&header) || !self.parent_ok(&header) {
                 continue;
             }
             let s = self.sent.entry(v).or_default();
@@ -575,6 +594,40 @@ impl Node {
             }
         }
         self.tally(vote.view, vote.kind, vote.block, &c, out, queue);
+        if vote.kind == VoteKind::Notarize {
+            self.skip_if_hopeless(vote.view, &c, out, queue);
+        }
+    }
+
+    /// Nullify as soon as no block of view `v` can reach a notarize quorum, instead of
+    /// waiting out the timeout (an equivocating leader's view ends in about two hops).
+    /// Safe at any time, since a node never finalizes a view it nullified; the votes behind
+    /// the verdict are checked first, so forgeries can't end an honest view early.
+    fn skip_if_hopeless(&mut self, v: View, c: &Committee, out: &mut Vec<Out>, queue: &mut VecDeque<Msg>) {
+        let done = self.notarized.contains_key(&v) || self.sent.get(&v).is_some_and(|s| s.nullify);
+        if self.behavior != Behavior::Honest || self.view != v || done || !self.hopeless(v, c) {
+            return;
+        }
+        let blocks: HashSet<Hash> = self.votes.get(&(v, VoteKind::Notarize)).into_iter().flat_map(|by| by.values().flatten().map(|(x, _)| x.block)).collect();
+        for b in blocks {
+            self.check_each(v, VoteKind::Notarize, &b, c, &vote_message(VoteKind::Notarize, v, &b));
+        }
+        if self.hopeless(v, c) {
+            self.send_vote(VoteKind::Nullify, v, [0; 32], out, queue);
+        }
+    }
+
+    /// No block can reach a quorum even if every member yet to vote backs it.
+    fn hopeless(&self, v: View, c: &Committee) -> bool {
+        let Some(by) = self.votes.get(&(v, VoteKind::Notarize)) else { return false };
+        let mut backing: HashMap<Hash, u64> = HashMap::new();
+        let mut voted = 0;
+        for (id, vs) in by.iter().filter(|(_, vs)| !vs.is_empty()) {
+            voted += c.weight_of(*id);
+            vs.iter().for_each(|(x, _)| *backing.entry(x.block).or_default() += c.weight_of(*id));
+        }
+        let best = backing.values().max().copied().unwrap_or(0);
+        best + (c.total - voted) < c.quorum()
     }
 
     fn backers(&self, v: View, kind: VoteKind, block: &Hash) -> Vec<Tallied> {
@@ -661,6 +714,7 @@ impl Node {
                 self.notarized_at.insert(cert.block, self.now_ms);
                 self.notarized.insert(v, (cert.block, cert.clone()));
                 if v >= self.view {
+                    self.timeout_ms = (self.timeout_ms * 9 / 10).max(self.params.view_timeout_ms);
                     let s = self.sent.entry(v).or_default();
                     if !s.nullify && !s.finalize.contains(&cert.block) {
                         self.send_vote(VoteKind::Finalize, v, cert.block, out, queue);

@@ -6,10 +6,11 @@ fn genesis() -> Genesis {
     devnet_genesis(ChainParams::devnet(), 4, 2, |_| 10_000)
 }
 
-/// A finalized block as the ledger sees it: valid VRF for its view, any transactions.
+/// A finalized block as the ledger sees it: proposed by the view's leader, valid VRF, any
+/// transactions.
 fn block(g: &Genesis, l: &Ledger, view: u64, txs: Vec<Tx>) -> Block {
     let orbit = g.params.orbit_of(view);
-    let proposer = (view % 4) as u16;
+    let proposer = l.leader(view).unwrap_or(0);
     let beacon = l.beacon(orbit).unwrap_or([0; 32]);
     let beacon_vrf = identity(proposer).key.sign(&beacon_vrf_message(orbit, view, &beacon));
     let header = Header { height: view, view, parent: [0; 32], parent_view: 0, proposer, tx_root: [0; 32], time_ms: view, beacon_vrf };
@@ -94,4 +95,62 @@ fn a_slash_reaches_every_committee_that_is_frozen_but_not_yet_in_use() {
     assert!(l.committee(1).unwrap().index_of(2).is_some());
     assert!(l.committee(2).unwrap().index_of(2).is_none());
     assert_eq!(l.committee(2).unwrap().total, 30_000);
+}
+
+/// Finalize every view in `views` except those `absent` was due to lead; returns how many
+/// it missed and who proposed the blocks that were finalized.
+fn run_without(g: &Genesis, l: &mut Ledger, views: std::ops::Range<u64>, absent: ValidatorId) -> (u32, Vec<ValidatorId>) {
+    let (mut missed, mut proposers) = (0, Vec::new());
+    for v in views {
+        if l.leader(v) == Some(absent) {
+            missed += 1;
+            continue;
+        }
+        proposers.push(block(g, l, v, vec![]).header.proposer);
+        apply(g, l, v, vec![]);
+    }
+    (missed, proposers)
+}
+
+#[test]
+fn leaders_of_skipped_views_are_benched_longer_for_each_strike() {
+    let g = genesis();
+    let mut l = Ledger::genesis(&g);
+    let cpv = g.params.checkpoint_views;
+    let x = l.leader(3).unwrap();
+    // x is offline for the first two checkpoints, which have no bench yet: every view it
+    // is due to lead is skipped. One outage, one strike.
+    let (missed, _) = run_without(&g, &mut l, 1..2 * cpv, x);
+    assert!(missed >= 2);
+    assert_eq!(l.strikes[x as usize], 1);
+    // Benched for `bench_checkpoints` after its last miss, though back online.
+    let back = |l: &Ledger| l.last_miss[x as usize].unwrap() / cpv + (g.params.bench_checkpoints << (l.strikes[x as usize] - 1)) + 2;
+    let first_return = back(&l);
+    for k in 2..first_return {
+        let (_, led) = run_without(&g, &mut l, k * cpv..(k + 1) * cpv, ValidatorId::MAX);
+        assert!(!led.contains(&x) && l.benches[&k].contains(&x), "x led in checkpoint {k}");
+    }
+    assert!(!l.benches[&first_return].contains(&x));
+    // It fails again on its return: a second strike, twice as long out.
+    let mut k = first_return;
+    while run_without(&g, &mut l, k * cpv..(k + 1) * cpv, x).0 == 0 {
+        assert!(k < first_return + 10, "x was never due to lead");
+        k += 1;
+    }
+    // Still offline through the checkpoint the bench lags behind: the same episode.
+    run_without(&g, &mut l, (k + 1) * cpv..(k + 2) * cpv, x);
+    assert_eq!(l.strikes[x as usize], 2);
+    let second_return = back(&l);
+    assert!(second_return - k >= 2 * g.params.bench_checkpoints);
+    for k in k + 2..second_return {
+        let (_, led) = run_without(&g, &mut l, k * cpv..(k + 1) * cpv, ValidatorId::MAX);
+        assert!(!led.contains(&x), "x led in checkpoint {k}");
+    }
+    // Leading a finalized block again clears its record.
+    let mut k = second_return;
+    while !run_without(&g, &mut l, k * cpv..(k + 1) * cpv, ValidatorId::MAX).1.contains(&x) {
+        assert!(k < second_return + 10, "x never led again");
+        k += 1;
+    }
+    assert_eq!(l.strikes[x as usize], 0);
 }
