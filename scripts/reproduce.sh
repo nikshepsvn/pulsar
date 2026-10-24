@@ -16,6 +16,7 @@ log "M0 GPU n=8192";  nice -n 10 ./target/release/m0_gpu --n 8192 --iters 8 --ve
 log "bench verify";   nice -n 10 ./target/release/pulsar-bench verify  --out $R/bench_verify.json > /dev/null
 log "bench handoff";  nice -n 10 ./target/release/pulsar-bench handoff --out $R/bench_handoff.json > /dev/null
 log "bench sim";      nice -n 10 ./target/release/pulsar-bench sim     --out $R/bench_sim.json > /dev/null
+log "bench vdf";      nice -n 10 ./target/release/pulsar-bench vdf     --out $R/bench_vdf.json > /dev/null
 log "devnet n=7";     nice -n 10 ./target/release/pulsar-devnet --n 7  --duration-s 150 --latency regions:10 --base-port 47700 --miner metal --out-dir $R/devnet_n7_regions > /dev/null
 log "devnet n=13";    nice -n 10 ./target/release/pulsar-devnet --n 13 --duration-s 150 --latency regions:10 --base-port 47800 --miner metal --out-dir $R/devnet_n13_regions > /dev/null
 log "attacks consensus"; nice -n 10 ./target/release/pulsar-attacks consensus --duration-ms 60000 --out-dir $R > /dev/null
