@@ -1,135 +1,191 @@
 {
   "rows": [
     {
+      "attack": "equivocate",
       "attacker_gravity_share": 0.15,
       "attackers_slashed": 2,
       "beyond_stated_threshold": false,
+      "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 8, burned: 7497, reason: \"consensus double vote\" }",
         "Slashed { validator: 9, burned: 7497, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 1122,
-        "max": 312,
-        "p50": 251,
-        "p90": 280,
-        "p99": 308
+        "count": 2912,
+        "max": 314,
+        "p50": 247,
+        "p90": 279,
+        "p99": 307
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 140,
+      "honest_min_height": 364,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.36939313984168864,
+      "liveness_vs_baseline": 0.9604221635883905,
       "network_adversary": "none",
-      "safety_violations": 0
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 186,
+      "second_half_vs_baseline": 0.96875
     },
     {
+      "attack": "equivocate",
       "attacker_gravity_share": 0.2,
       "attackers_slashed": 2,
       "beyond_stated_threshold": false,
+      "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 9, burned: 10992, reason: \"consensus double vote\" }",
         "Slashed { validator: 8, burned: 10996, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 896,
-        "max": 313,
-        "p50": 250,
-        "p90": 280,
-        "p99": 308
+        "count": 2883,
+        "max": 314,
+        "p50": 246,
+        "p90": 278,
+        "p99": 306
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 112,
+      "honest_min_height": 360,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.2955145118733509,
+      "liveness_vs_baseline": 0.9498680738786279,
       "network_adversary": "none",
-      "safety_violations": 0
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 188,
+      "second_half_vs_baseline": 0.9791666666666666
     },
     {
+      "attack": "equivocate",
       "attacker_gravity_share": 0.33,
       "attackers_slashed": 2,
       "beyond_stated_threshold": false,
+      "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 8, burned: 16498, reason: \"consensus double vote\" }",
         "Slashed { validator: 9, burned: 17498, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 416,
-        "max": 312,
-        "p50": 254,
-        "p90": 282,
-        "p99": 308
+        "count": 2697,
+        "max": 317,
+        "p50": 251,
+        "p90": 280,
+        "p99": 309
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 52,
+      "honest_min_height": 337,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.13720316622691292,
+      "liveness_vs_baseline": 0.8891820580474934,
       "network_adversary": "none",
-      "safety_violations": 0
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 182,
+      "second_half_vs_baseline": 0.9479166666666666
     },
     {
+      "attack": "equivocate",
       "attacker_gravity_share": 0.4,
       "attackers_slashed": 2,
       "beyond_stated_threshold": true,
+      "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 8, burned: 19997, reason: \"consensus double vote\" }",
         "Slashed { validator: 9, burned: 20997, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
-        "count": 72,
-        "max": 423,
-        "p50": 280,
-        "p90": 362,
-        "p99": 406
+        "count": 160,
+        "max": 669,
+        "p50": 286,
+        "p90": 402,
+        "p99": 631
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 9,
+      "honest_min_height": 20,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.023746701846965697,
+      "liveness_vs_baseline": 0.052770448548812667,
       "network_adversary": "none",
-      "safety_violations": 0
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 0,
+      "second_half_vs_baseline": 0.0
     },
     {
+      "attack": "silent",
       "attacker_gravity_share": 0.15,
       "attackers_slashed": 0,
       "beyond_stated_threshold": false,
+      "duration_ms": 60000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 0,
-        "max": 0,
-        "p50": 0,
-        "p90": 0,
-        "p99": 0
+        "count": 2159,
+        "max": 328,
+        "p50": 267,
+        "p90": 300,
+        "p99": 322
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 0,
+      "honest_min_height": 269,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.0,
-      "network_adversary": "delays honest cross-half messages by 2000 ms",
-      "safety_violations": 0
+      "liveness_vs_baseline": 0.7097625329815304,
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 142,
+      "second_half_vs_baseline": 0.7395833333333334
     },
     {
+      "attack": "silent",
       "attacker_gravity_share": 0.2,
       "attackers_slashed": 0,
       "beyond_stated_threshold": false,
+      "duration_ms": 60000,
       "evidence_events": [],
       "finality_ms": {
-        "count": 0,
-        "max": 0,
-        "p50": 0,
-        "p90": 0,
-        "p99": 0
+        "count": 1912,
+        "max": 327,
+        "p50": 268,
+        "p90": 301,
+        "p99": 321
       },
       "honest_baseline_height": 379,
-      "honest_min_height": 0,
+      "honest_min_height": 239,
       "honest_slashed": 0,
-      "liveness_vs_baseline": 0.0,
-      "network_adversary": "delays honest cross-half messages by 2000 ms",
-      "safety_violations": 0
+      "liveness_vs_baseline": 0.6306068601583114,
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 131,
+      "second_half_vs_baseline": 0.6822916666666666
     },
     {
+      "attack": "silent",
       "attacker_gravity_share": 0.33,
       "attackers_slashed": 0,
       "beyond_stated_threshold": false,
+      "duration_ms": 60000,
+      "evidence_events": [],
+      "finality_ms": {
+        "count": 1512,
+        "max": 438,
+        "p50": 354,
+        "p90": 394,
+        "p99": 429
+      },
+      "honest_baseline_height": 379,
+      "honest_min_height": 189,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.49868073878627966,
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 118,
+      "second_half_vs_baseline": 0.6145833333333334
+    },
+    {
+      "attack": "silent",
+      "attacker_gravity_share": 0.4,
+      "attackers_slashed": 0,
+      "beyond_stated_threshold": true,
+      "duration_ms": 60000,
       "evidence_events": [],
       "finality_ms": {
         "count": 0,
@@ -142,30 +198,191 @@
       "honest_min_height": 0,
       "honest_slashed": 0,
       "liveness_vs_baseline": 0.0,
-      "network_adversary": "delays honest cross-half messages by 2000 ms",
-      "safety_violations": 0
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 0,
+      "second_half_vs_baseline": 0.0
     },
     {
+      "attack": "equivocate",
+      "attacker_gravity_share": 0.15,
+      "attackers_slashed": 2,
+      "beyond_stated_threshold": false,
+      "duration_ms": 60000,
+      "evidence_events": [
+        "Slashed { validator: 8, burned: 10490, reason: \"consensus double vote\" }",
+        "Slashed { validator: 9, burned: 10491, reason: \"consensus double vote\" }"
+      ],
+      "finality_ms": {
+        "count": 160,
+        "max": 7025,
+        "p50": 2323,
+        "p90": 4472,
+        "p99": 6997
+      },
+      "honest_baseline_height": 379,
+      "honest_min_height": 20,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.052770448548812667,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 10,
+      "second_half_vs_baseline": 0.052083333333333336
+    },
+    {
+      "attack": "equivocate",
+      "attacker_gravity_share": 0.2,
+      "attackers_slashed": 2,
+      "beyond_stated_threshold": false,
+      "duration_ms": 60000,
+      "evidence_events": [
+        "Slashed { validator: 9, burned: 15987, reason: \"consensus double vote\" }",
+        "Slashed { validator: 8, burned: 13992, reason: \"consensus double vote\" }"
+      ],
+      "finality_ms": {
+        "count": 160,
+        "max": 8866,
+        "p50": 2314,
+        "p90": 4514,
+        "p99": 8839
+      },
+      "honest_baseline_height": 379,
+      "honest_min_height": 20,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.052770448548812667,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 10,
+      "second_half_vs_baseline": 0.052083333333333336
+    },
+    {
+      "attack": "equivocate",
+      "attacker_gravity_share": 0.33,
+      "attackers_slashed": 2,
+      "beyond_stated_threshold": false,
+      "duration_ms": 60000,
+      "evidence_events": [
+        "Slashed { validator: 8, burned: 17500, reason: \"consensus double vote\" }",
+        "Slashed { validator: 9, burned: 18500, reason: \"consensus double vote\" }"
+      ],
+      "finality_ms": {
+        "count": 120,
+        "max": 19041,
+        "p50": 2333,
+        "p90": 16826,
+        "p99": 19041
+      },
+      "honest_baseline_height": 379,
+      "honest_min_height": 15,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.0395778364116095,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "safety_violations": 0,
+      "second_half_baseline": 192,
+      "second_half_blocks": 6,
+      "second_half_vs_baseline": 0.03125
+    },
+    {
+      "attack": "equivocate",
       "attacker_gravity_share": 0.4,
       "attackers_slashed": 2,
       "beyond_stated_threshold": true,
+      "duration_ms": 60000,
       "evidence_events": [
         "Slashed { validator: 8, burned: 19997, reason: \"consensus double vote\" }",
         "Slashed { validator: 9, burned: 20994, reason: \"consensus double vote\" }"
       ],
       "finality_ms": {
         "count": 80,
-        "max": 519,
+        "max": 520,
         "p50": 402,
-        "p90": 481,
-        "p99": 515
+        "p90": 483,
+        "p99": 519
       },
       "honest_baseline_height": 379,
       "honest_min_height": 10,
       "honest_slashed": 0,
       "liveness_vs_baseline": 0.026385224274406333,
       "network_adversary": "delays honest cross-half messages by 2000 ms",
-      "safety_violations": 9
+      "safety_violations": 8,
+      "second_half_baseline": 192,
+      "second_half_blocks": 0,
+      "second_half_vs_baseline": 0.0
+    },
+    {
+      "attack": "silent",
+      "attacker_gravity_share": 0.15,
+      "attackers_slashed": 0,
+      "beyond_stated_threshold": false,
+      "duration_ms": 300000,
+      "evidence_events": [],
+      "finality_ms": {
+        "count": 13600,
+        "max": 328,
+        "p50": 237,
+        "p90": 282,
+        "p99": 315
+      },
+      "honest_baseline_height": 1890,
+      "honest_min_height": 1700,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.8994708994708994,
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 948,
+      "second_half_blocks": 902,
+      "second_half_vs_baseline": 0.9514767932489452
+    },
+    {
+      "attack": "silent",
+      "attacker_gravity_share": 0.2,
+      "attackers_slashed": 0,
+      "beyond_stated_threshold": false,
+      "duration_ms": 300000,
+      "evidence_events": [],
+      "finality_ms": {
+        "count": 12976,
+        "max": 327,
+        "p50": 249,
+        "p90": 288,
+        "p99": 316
+      },
+      "honest_baseline_height": 1890,
+      "honest_min_height": 1622,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.8582010582010582,
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 948,
+      "second_half_blocks": 893,
+      "second_half_vs_baseline": 0.9419831223628692
+    },
+    {
+      "attack": "silent",
+      "attacker_gravity_share": 0.33,
+      "attackers_slashed": 0,
+      "beyond_stated_threshold": false,
+      "duration_ms": 300000,
+      "evidence_events": [],
+      "finality_ms": {
+        "count": 10720,
+        "max": 442,
+        "p50": 275,
+        "p90": 366,
+        "p99": 415
+      },
+      "honest_baseline_height": 1890,
+      "honest_min_height": 1340,
+      "honest_slashed": 0,
+      "liveness_vs_baseline": 0.708994708994709,
+      "network_adversary": "none",
+      "safety_violations": 0,
+      "second_half_baseline": 948,
+      "second_half_blocks": 812,
+      "second_half_vs_baseline": 0.8565400843881856
     }
   ],
   "setup": {
@@ -175,5 +392,5 @@
     "kind": "simulated",
     "latency": "5 regions + 10 ms jitter"
   },
-  "study": "equivocating validators: conflicting blocks to two honest halves, coalition votes for both and sends each vote only to the matching half"
+  "study": "equivocating validators (conflicting blocks to two honest halves, coalition votes for both and sends each vote only to the matching half) and silent validators (send nothing)"
 }

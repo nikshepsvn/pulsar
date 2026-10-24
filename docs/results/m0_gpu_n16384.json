@@ -1,20 +1,31 @@
 {
-  "cpu_prep_s": 0.453600583,
+  "correction": "fused: L.R subtracted inside the mine kernel; L, R built on the GPU",
+  "correction_prep_cpu_ms": 0.715583,
+  "correction_prep_ms": 32.342999999999996,
+  "correction_theoretical_macs_fraction": 0.033203125,
+  "cpu_prep_s": 0.81903625,
   "device": "Apple M3",
-  "gemm_baseline_ms": 4142.389999999999,
-  "gemm_tmacs": 1.0617171514763217,
+  "gemm_baseline_ms": 10596.553667,
+  "gemm_tmacs": 0.41504499003298445,
   "gpu_cpu_score_mismatches_of_64": 0,
   "iters": 4,
-  "mine_ms": 4490.61525,
-  "mine_tmacs": 0.9793861790105487,
-  "mine_with_product_ms": 4506.697667,
-  "noise_apply_ms": 58.558792,
-  "noise_removal_cpu_layout_ms": 5.064666,
-  "noise_removal_ms": 203.51133399999998,
-  "noise_removal_theoretical_macs_fraction": 0.03515625,
-  "overhead_incl_noise_vs_gemm": 0.1020827249486409,
-  "overhead_mine_vs_gemm": 0.08794625011165058,
-  "overhead_useful_vs_gemm": 0.12417085933482852,
+  "min_of_samples": {
+    "gemm_ms": 8577.5075,
+    "mine_ms": 9776.847416,
+    "mine_with_product_ms": 11051.808667,
+    "noise_apply_ms": 81.77850000000001,
+    "overhead_incl_noise_vs_gemm": 0.2979979518525633,
+    "overhead_mine_vs_gemm": 0.2884638884897508,
+    "overhead_useful_vs_gemm": 0.2054380599492336,
+    "useful_pipeline_ms": 10339.653999999999
+  },
+  "mine_ms": 11285.254332999999,
+  "mine_tmacs": 0.38971620677111063,
+  "mine_with_product_ms": 12433.250583,
+  "noise_apply_ms": 104.570375,
+  "overhead_incl_noise_vs_gemm": 0.18319798606272641,
+  "overhead_mine_vs_gemm": 0.17332964789485072,
+  "overhead_useful_vs_gemm": 0.15999200969271143,
   "params": {
     "n": 16384,
     "noise": "PermPath",
@@ -22,18 +33,51 @@
     "s": 257,
     "t": 64
   },
-  "slices_per_s": 934015.4447656142,
-  "ticket_bytes": {
-    "max": 33806,
-    "min": 33806
+  "samples": {
+    "gemm_ms": [
+      10196.578041,
+      10596.553667,
+      8577.5075,
+      11128.472167
+    ],
+    "mine_ms": [
+      9776.847416,
+      11285.254332999999,
+      11980.464958,
+      11279.117250000001
+    ],
+    "mine_with_product_ms": [
+      13027.171125,
+      12311.774417,
+      12433.250583,
+      11051.808667
+    ],
+    "noise_apply_ms": [
+      281.83941699999997,
+      101.81204100000001,
+      104.570375,
+      81.77850000000001
+    ],
+    "useful_pipeline_ms": [
+      11906.031,
+      14503.941665999999,
+      10339.653999999999,
+      12291.917584
+    ]
   },
-  "useful_pipeline_ms": 4656.754126,
+  "slices_per_s": 371662.33708487573,
+  "ticket_bytes": {
+    "max": 33814,
+    "min": 33814
+  },
+  "useful_mine_ms": 12191.659958,
+  "useful_pipeline_ms": 12291.917584,
   "useful_product_mismatches_of_256": 0,
   "verify_us": {
-    "mean": 648.7204166666671,
-    "p50": 576.708,
-    "p90": 838.4580000000001,
-    "p99": 2015.416,
+    "mean": 593.6049333333333,
+    "p50": 575.459,
+    "p90": 635.25,
+    "p99": 1231.042,
     "samples": 300
   }
 }

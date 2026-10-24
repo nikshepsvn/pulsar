@@ -1,0 +1,39 @@
+{
+  "cpu_prep_s": 0.037038,
+  "device": "Apple M3",
+  "gemm_baseline_ms": 57.741916999999994,
+  "gemm_tmacs": 1.1901142238834919,
+  "gpu_cpu_score_mismatches_of_64": 0,
+  "iters": 8,
+  "mine_ms": 59.654458,
+  "mine_tmacs": 1.151958781286723,
+  "mine_with_product_ms": 62.062334,
+  "noise_apply_ms": 3.1919169999999997,
+  "noise_removal_cpu_layout_ms": 1.255583,
+  "noise_removal_ms": 14.073084,
+  "noise_removal_theoretical_macs_fraction": 0.140625,
+  "overhead_incl_noise_vs_gemm": 0.13010191539016636,
+  "overhead_mine_vs_gemm": 0.07482288819749439,
+  "overhead_useful_vs_gemm": 0.3675131880363445,
+  "params": {
+    "n": 4096,
+    "noise": "PermPath",
+    "r": 256,
+    "s": 257,
+    "t": 64
+  },
+  "slices_per_s": 1098593.5032717923,
+  "ticket_bytes": {
+    "max": 33550,
+    "min": 33550
+  },
+  "useful_pipeline_ms": 78.96283299999999,
+  "useful_product_mismatches_of_256": 0,
+  "verify_us": {
+    "mean": 196.92499999999998,
+    "p50": 196.125,
+    "p90": 196.625,
+    "p99": 204.875,
+    "samples": 10
+  }
+}

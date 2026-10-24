@@ -1,0 +1,76 @@
+{
+  "study": "fused noise correction vs two-pass removal, interleaved A/B, n = 4096, medians per run",
+  "old": "96ffe7d",
+  "runs": [
+    {
+      "run": "new_1",
+      "gemm_baseline_ms": 57.892791,
+      "mine_with_product_ms": 62.082208,
+      "useful_pipeline_ms": 77.868417,
+      "overhead_incl_noise_vs_gemm": 0.12435271949490212,
+      "overhead_useful_vs_gemm": 0.3450451369670533,
+      "useful_product_mismatches_of_256": 0
+    },
+    {
+      "run": "new_2",
+      "gemm_baseline_ms": 58.011333,
+      "mine_with_product_ms": 62.046375,
+      "useful_pipeline_ms": 77.172374,
+      "overhead_incl_noise_vs_gemm": 0.12454823267033,
+      "overhead_useful_vs_gemm": 0.33029823672557224,
+      "useful_product_mismatches_of_256": 0
+    },
+    {
+      "run": "new_3",
+      "gemm_baseline_ms": 57.872458,
+      "mine_with_product_ms": 62.074333,
+      "useful_pipeline_ms": 77.852542,
+      "overhead_incl_noise_vs_gemm": 0.12579099370550328,
+      "overhead_useful_vs_gemm": 0.3452433971268336,
+      "useful_product_mismatches_of_256": 0
+    },
+    {
+      "run": "old_1",
+      "gemm_baseline_ms": 57.778000000000006,
+      "mine_with_product_ms": 62.013833,
+      "useful_pipeline_ms": 79.122209,
+      "overhead_incl_noise_vs_gemm": 0.12960815535324843,
+      "overhead_useful_vs_gemm": 0.3694175810862266,
+      "useful_product_mismatches_of_256": 0
+    },
+    {
+      "run": "old_2",
+      "gemm_baseline_ms": 57.733334,
+      "mine_with_product_ms": 61.963417,
+      "useful_pipeline_ms": 79.17316600000001,
+      "overhead_incl_noise_vs_gemm": 0.12504256206648323,
+      "overhead_useful_vs_gemm": 0.3713596723861472,
+      "useful_product_mismatches_of_256": 0
+    },
+    {
+      "run": "old_3",
+      "gemm_baseline_ms": 57.741916999999994,
+      "mine_with_product_ms": 62.062334,
+      "useful_pipeline_ms": 78.96283299999999,
+      "overhead_incl_noise_vs_gemm": 0.13010191539016636,
+      "overhead_useful_vs_gemm": 0.3675131880363445,
+      "useful_product_mismatches_of_256": 0
+    }
+  ],
+  "old_summary": {
+    "gemm_baseline_ms": 57.741916999999994,
+    "mine_with_product_ms": 62.013833,
+    "useful_pipeline_ms": 79.122209,
+    "overhead_incl_noise_vs_gemm": 0.12960815535324843,
+    "overhead_useful_vs_gemm": 0.3694175810862266,
+    "useful_minus_noisy_pts": 23.980942573297813
+  },
+  "new_summary": {
+    "gemm_baseline_ms": 57.892791,
+    "mine_with_product_ms": 62.074333,
+    "useful_pipeline_ms": 77.852542,
+    "overhead_incl_noise_vs_gemm": 0.12454823267033,
+    "overhead_useful_vs_gemm": 0.3450451369670533,
+    "useful_minus_noisy_pts": 22.04969042967233
+  }
+}

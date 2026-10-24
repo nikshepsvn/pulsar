@@ -1,0 +1,103 @@
+{
+  "correction": "fused: L.R subtracted inside the mine kernel; L, R built on the GPU",
+  "correction_prep_cpu_ms": 0.122125,
+  "correction_prep_ms": 2.628667,
+  "correction_theoretical_macs_fraction": 0.1328125,
+  "cpu_prep_s": 0.03833325,
+  "device": "Apple M3",
+  "gemm_baseline_ms": 57.872458,
+  "gemm_tmacs": 1.187429722373292,
+  "gpu_cpu_score_mismatches_of_64": 0,
+  "iters": 8,
+  "min_of_samples": {
+    "gemm_ms": 57.750625,
+    "mine_ms": 59.309083,
+    "mine_with_product_ms": 61.815707999999994,
+    "noise_apply_ms": 2.769,
+    "overhead_incl_noise_vs_gemm": 0.11833781885477412,
+    "overhead_mine_vs_gemm": 0.07039028581941742,
+    "overhead_useful_vs_gemm": 0.32808806831094905,
+    "useful_pipeline_ms": 76.697916
+  },
+  "mine_ms": 59.521333000000006,
+  "mine_tmacs": 1.1545352442963601,
+  "mine_with_product_ms": 62.074333,
+  "noise_apply_ms": 3.077959,
+  "overhead_incl_noise_vs_gemm": 0.12579099370550328,
+  "overhead_mine_vs_gemm": 0.07260578080163804,
+  "overhead_useful_vs_gemm": 0.3452433971268336,
+  "params": {
+    "n": 4096,
+    "noise": "PermPath",
+    "r": 256,
+    "s": 257,
+    "t": 64
+  },
+  "samples": {
+    "gemm_ms": [
+      57.778583000000005,
+      57.872458,
+      57.789583,
+      58.204166,
+      58.691041,
+      58.19975,
+      57.750625,
+      57.751749999999994
+    ],
+    "mine_ms": [
+      59.481167,
+      59.45925,
+      59.713084,
+      59.484916999999996,
+      59.682875,
+      59.309083,
+      59.521333000000006,
+      59.702917
+    ],
+    "mine_with_product_ms": [
+      62.226584,
+      62.074333,
+      61.962708,
+      61.999459,
+      62.396667,
+      62.00925,
+      61.815707999999994,
+      62.62862499999999
+    ],
+    "noise_apply_ms": [
+      3.106125,
+      2.769,
+      2.842875,
+      3.077959,
+      3.601916,
+      3.29475,
+      2.920959,
+      2.83225
+    ],
+    "useful_pipeline_ms": [
+      78.28699999999999,
+      77.852542,
+      76.697916,
+      78.83387499999999,
+      78.613584,
+      77.398125,
+      76.77575,
+      76.799834
+    ]
+  },
+  "slices_per_s": 1101050.609871254,
+  "ticket_bytes": {
+    "max": 33550,
+    "min": 33550
+  },
+  "useful_mine_ms": 71.64141599999999,
+  "useful_pipeline_ms": 77.852542,
+  "useful_product_mismatches_of_256": 0,
+  "verify_us": {
+    "mean": 196.40409999999997,
+    "p50": 195.625,
+    "p90": 195.875,
+    "p99": 205.042,
+    "samples": 10
+  }
+}

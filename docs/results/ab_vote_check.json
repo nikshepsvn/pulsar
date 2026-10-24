@@ -1,0 +1,66 @@
+{
+  "study": "optimistic vote checking, interleaved A/B",
+  "old": "1ba669c",
+  "nodes": 13,
+  "duration_s": 90,
+  "runs": [
+    {
+      "run": "new_1",
+      "finality_ms": {
+        "count": 7044,
+        "max": 362,
+        "p50": 230,
+        "p90": 279,
+        "p99": 300
+      },
+      "state_machine_core_share_mean": 0.052384615384615384,
+      "height_disagreements": 0
+    },
+    {
+      "run": "new_2",
+      "finality_ms": {
+        "count": 6860,
+        "max": 539,
+        "p50": 236,
+        "p90": 286,
+        "p99": 376
+      },
+      "state_machine_core_share_mean": 0.08838461538461538,
+      "height_disagreements": 0
+    },
+    {
+      "run": "old_1",
+      "finality_ms": {
+        "count": 6734,
+        "max": 679,
+        "p50": 242,
+        "p90": 291,
+        "p99": 345
+      },
+      "state_machine_core_share_mean": 0.30215384615384616,
+      "height_disagreements": 0
+    },
+    {
+      "run": "old_2",
+      "finality_ms": {
+        "count": 5258,
+        "max": 1058,
+        "p50": 297,
+        "p90": 397,
+        "p99": 541
+      },
+      "state_machine_core_share_mean": 0.5563846153846154,
+      "height_disagreements": 0
+    }
+  ],
+  "old_summary": {
+    "core_share_mean": 0.42926923076923074,
+    "finality_p50_mean": 269.5,
+    "finality_p99_mean": 443
+  },
+  "new_summary": {
+    "core_share_mean": 0.07038461538461538,
+    "finality_p50_mean": 233,
+    "finality_p99_mean": 338
+  }
+}

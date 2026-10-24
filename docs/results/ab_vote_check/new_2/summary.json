@@ -1,0 +1,124 @@
+{
+  "checkpoints_dark_final": 312,
+  "checkpoints_total": 455,
+  "dark_finality_ms": {
+    "count": 312,
+    "max": 628,
+    "p50": 486,
+    "p90": 543,
+    "p99": 601
+  },
+  "final_heights": [
+    528,
+    528,
+    528,
+    527,
+    527,
+    528,
+    528,
+    528,
+    527,
+    527,
+    528,
+    528,
+    528
+  ],
+  "finality_ms": {
+    "count": 6860,
+    "max": 539,
+    "p50": 236,
+    "p90": 286,
+    "p99": 376
+  },
+  "height_disagreements": 0,
+  "jobs_routed": 59,
+  "jobs_settled": 59,
+  "light_client": {
+    "finality_cert_verified": true,
+    "handoff_absent_members": [
+      0,
+      0,
+      0
+    ],
+    "handoff_bytes_each": [
+      236,
+      236,
+      236
+    ],
+    "handoff_wire_bytes_total": 716,
+    "handoffs_followed": 3,
+    "handoffs_served": 3,
+    "light_client_bytes": 102164,
+    "payment_inclusion_verified": true,
+    "ticket_samples": [
+      {
+        "check_us": 226,
+        "ok": true,
+        "orbit": 0,
+        "wire_bytes": 33390
+      },
+      {
+        "check_us": 225,
+        "ok": true,
+        "orbit": 1,
+        "wire_bytes": 33390
+      },
+      {
+        "check_us": 225,
+        "ok": true,
+        "orbit": 2,
+        "wire_bytes": 33358
+      }
+    ],
+    "validators": 13
+  },
+  "miner": "cpu",
+  "miner_core_share": [
+    0.027,
+    0.025,
+    0.021,
+    0.029,
+    0.027,
+    0.028,
+    0.03,
+    0.03,
+    0.019,
+    0.028,
+    0.031,
+    0.029,
+    0.024
+  ],
+  "nodes_reporting": 13,
+  "notarize_ms": {
+    "count": 6860,
+    "max": 494,
+    "p50": 155,
+    "p90": 203,
+    "p99": 283
+  },
+  "nullified_views": 0,
+  "orbits_started": 3,
+  "slashes": 0,
+  "state_machine_core_share": [
+    0.086,
+    0.087,
+    0.092,
+    0.089,
+    0.092,
+    0.085,
+    0.085,
+    0.091,
+    0.088,
+    0.091,
+    0.086,
+    0.085,
+    0.092
+  ],
+  "tx_latency_ms": {
+    "count": 2605,
+    "max": 821,
+    "p50": 384,
+    "p90": 503,
+    "p99": 611
+  }
+}
