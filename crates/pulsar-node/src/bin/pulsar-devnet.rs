@@ -25,6 +25,7 @@ fn main() {
     let mine: f64 = arg("--mine", 1.0);
     let tps: f64 = arg("--tps", 2.0);
     let jobs: f64 = arg("--jobs", 0.05);
+    let miner: String = arg("--miner", "cpu".to_string());
     let out_dir: String = arg("--out-dir", "docs/results/devnet".to_string());
     std::fs::create_dir_all(&out_dir).unwrap();
     let exe = std::env::current_exe().unwrap().parent().unwrap().join("pulsar-node");
@@ -36,7 +37,7 @@ fn main() {
             Command::new(&exe)
                 .args(["--id", &i.to_string(), "--n", &n.to_string(), "--base-port", &base_port.to_string()])
                 .args(["--latency", &latency, "--duration-ms", &duration_ms.to_string(), "--start-at-ms", &start_at.to_string()])
-                .args(["--mine", &mine.to_string(), "--tps", &tps.to_string(), "--jobs", &jobs.to_string()])
+                .args(["--mine", &mine.to_string(), "--tps", &tps.to_string(), "--jobs", &jobs.to_string(), "--miner", &miner])
                 .args(["--out", &format!("{out_dir}/node-{i}.json")])
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
@@ -73,7 +74,8 @@ fn main() {
         .filter_map(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         .map(|v| serde_json::from_value(v).unwrap_or_default())
         .collect();
-    let summary = summarize(&metrics, light);
+    let mut summary = summarize(&metrics, light);
+    summary["miner"] = json!(miner);
     let text = serde_json::to_string_pretty(&summary).unwrap();
     std::fs::write(format!("{out_dir}/summary.json"), &text).unwrap();
     println!("{text}");

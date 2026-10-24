@@ -406,6 +406,7 @@ dependencies = [
  "blake3",
  "pulsar-core",
  "pulsar-crypto",
+ "pulsar-metal",
  "rand",
  "rand_chacha",
  "rayon",

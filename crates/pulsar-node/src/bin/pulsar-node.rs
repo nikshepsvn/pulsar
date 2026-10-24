@@ -20,6 +20,7 @@ fn main() {
         mining_jobs_per_s: arg("--mine", 1.0),
         transfers_per_s: arg("--tps", 2.0),
         job_posts_per_s: arg("--jobs", 0.05),
+        gpu_miner: arg("--miner", "cpu".to_string()) == "metal",
     };
     let out: String = arg("--out", format!("node-{}.json", opts.id));
     let genesis = devnet_genesis(ChainParams::devnet(), n, n as u32, |_| 10_000);

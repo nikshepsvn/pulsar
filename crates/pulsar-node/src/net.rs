@@ -74,6 +74,9 @@ pub struct NodeOpts {
     pub mining_jobs_per_s: f64,
     pub transfers_per_s: f64,
     pub job_posts_per_s: f64,
+    /// Score slices on the GPU (needs the `metal` feature) instead of the CPU.
+    #[serde(default)]
+    pub gpu_miner: bool,
 }
 
 /// What the light-client endpoint serves; refreshed by the event loop.
@@ -209,12 +212,46 @@ fn spawn_light_server(port: u16, snap: Arc<Mutex<LightSnapshot>>) {
     });
 }
 
-/// Real mining on a background OS thread: random inputs, every slice scored on the CPU.
-fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64, busy_us: Arc<AtomicU64>) {
+/// Every slice's score, laid out [i][j][l]: on the GPU when asked and built with `metal`.
+fn score_slices(job: &MinerJob, gpu: Option<&Gpu>) -> Vec<u64> {
+    #[cfg(feature = "metal")]
+    if let Some(g) = gpu {
+        if let Ok(run) = g.mine_job(job, pulsar_metal::Output::TicketsOnly) {
+            return run.scores;
+        }
+    }
+    #[cfg(not(feature = "metal"))]
+    let _ = gpu;
+    let p = job.params;
+    let (ap, bp) = job.noisy_inputs();
+    let nb = p.row_blocks();
+    (0..nb * nb * p.chunks()).map(|k| slice_score(&ap, &bp, &job.seed, &p, k / (nb * p.chunks()), (k / p.chunks()) % nb, k % p.chunks())).collect()
+}
+
+#[cfg(feature = "metal")]
+type Gpu = pulsar_metal::GpuMiner;
+#[cfg(not(feature = "metal"))]
+type Gpu = ();
+
+fn open_gpu(wanted: bool) -> Option<Gpu> {
+    #[cfg(feature = "metal")]
+    if wanted {
+        return pulsar_metal::GpuMiner::new().map_err(|e| eprintln!("GPU miner unavailable, mining on the CPU: {e}")).ok();
+    }
+    if wanted {
+        eprintln!("built without the `metal` feature: mining on the CPU");
+    }
+    None
+}
+
+/// Real mining on a background OS thread: random inputs, every slice scored (GPU or CPU).
+#[allow(clippy::too_many_arguments)]
+fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64, busy_us: Arc<AtomicU64>, gpu: bool) {
     if jobs_per_s <= 0.0 {
         return;
     }
     std::thread::spawn(move || {
+        let gpu = open_gpu(gpu);
         let mut round = 0u64;
         while now_ms() < stop_at {
             let t0 = now_ms();
@@ -222,15 +259,11 @@ fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<
                 round += 1;
                 let tag = (id as u64) << 40 | round;
                 let job = MinerJob::new(params, beacon, miner, sample_matrix(params.n, tag * 2), sample_matrix(params.n, tag * 2 + 1));
-                let (ap, bp) = job.noisy_inputs();
-                for i in 0..params.row_blocks() {
-                    for j in 0..params.row_blocks() {
-                        for l in 0..params.chunks() {
-                            if slice_score(&ap, &bp, &job.seed, &params, i, j, l) < target {
-                                let bytes = job.ticket(i as u32, j as u32, l as u32).to_bytes();
-                                let _ = inbox.send(Input::LocalTx(Tx::Ticket { miner: id, bytes }));
-                            }
-                        }
+                let (nb, nc) = (params.row_blocks(), params.chunks());
+                for (k, score) in score_slices(&job, gpu.as_ref()).into_iter().enumerate() {
+                    if score < target {
+                        let bytes = job.ticket((k / (nb * nc)) as u32, ((k / nc) % nb) as u32, (k % nc) as u32).to_bytes();
+                        let _ = inbox.send(Input::LocalTx(Tx::Ticket { miner: id, bytes }));
                     }
                 }
             }
@@ -279,7 +312,7 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
     let mut node = Node::new(opts.id, &genesis, crate::node::Behavior::Honest);
     let mining_ctx = Arc::new(Mutex::new(None));
     let mining_us = Arc::new(AtomicU64::new(0));
-    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at, mining_us.clone());
+    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at, mining_us.clone(), opts.gpu_miner);
     let mut handler_us = 0u64;
     let run_start = now_ms();
 

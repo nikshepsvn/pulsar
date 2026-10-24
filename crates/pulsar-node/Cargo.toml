@@ -8,6 +8,7 @@ description = "Pulsar MVP: two-clock consensus, gravity, dark jury, routed deman
 [dependencies]
 pulsar-core = { path = "../pulsar-core" }
 pulsar-crypto = { path = "../pulsar-crypto" }
+pulsar-metal = { path = "../pulsar-metal", optional = true }
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,3 +18,7 @@ rand.workspace = true
 rand_chacha.workspace = true
 rayon.workspace = true
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+
+[features]
+# Mine devnet tickets on the GPU (Apple Silicon); `--miner metal` selects it at run time.
+metal = ["dep:pulsar-metal"]
