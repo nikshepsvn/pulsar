@@ -42,24 +42,47 @@ fn config(share: f64, attacker: Behavior, seed: u64, duration_ms: u64) -> SimCon
     cfg
 }
 
+/// Blocks honest node 0 finalized in the second half of the run: the rate once leader
+/// reputation has had a few checkpoints to react.
+fn second_half(sim: &Sim, duration_ms: u64) -> usize {
+    sim.nodes[0].metrics.blocks.iter().filter(|b| b.finalized_ms >= duration_ms / 2).count()
+}
+
 fn consensus(duration_ms: u64) -> Value {
-    let base = {
+    let baseline = |duration_ms: u64| {
         let mut sim = Sim::new(config(0.0, Behavior::Honest, 7, duration_ms));
         sim.run();
-        sim.report().min_finalized_height
+        (sim.report().min_finalized_height, second_half(&sim, duration_ms))
     };
+    let short = baseline(duration_ms);
+    let long_ms = duration_ms * 5;
+    let long = baseline(long_ms);
     let mut rows = Vec::new();
-    for partition in [None, Some(2_000u64)] {
-        for &s in &[0.15, 0.20, 0.33, 0.40] {
-            let mut cfg = config(s, Behavior::Equivocate, 7, duration_ms);
+    // Equivocators split the vote; silent validators (crashed or withholding) cost every
+    // view they lead a full timeout until benched. The partition adds network control to
+    // equivocation. Benches double with each strike, so a silent coalition returns ever
+    // more rarely: the longer silent runs show the rate it settles to.
+    let mut scenarios: Vec<(Behavior, Option<u64>, u64, &[f64])> = vec![
+        (Behavior::Equivocate, None, duration_ms, &[0.15, 0.20, 0.33, 0.40]),
+        (Behavior::Silent, None, duration_ms, &[0.15, 0.20, 0.33, 0.40]),
+        (Behavior::Equivocate, Some(2_000u64), duration_ms, &[0.15, 0.20, 0.33, 0.40]),
+    ];
+    scenarios.push((Behavior::Silent, None, long_ms, &[0.15, 0.20, 0.33]));
+    for (attack, partition, duration_ms, shares) in scenarios {
+        let (base, base_late) = if duration_ms == long_ms { long } else { short };
+        for &s in shares {
+            let mut cfg = config(s, attack, 7, duration_ms);
             cfg.partition_delay_ms = partition;
             let mut sim = Sim::new(cfg);
             sim.run();
             let r = sim.report();
+            let late = second_half(&sim, duration_ms);
             let slashed_attackers = r.slashed.iter().filter(|e| e.contains("validator: 8") || e.contains("validator: 9")).count();
             let slashed_honest = r.slashed.len() - slashed_attackers;
-            eprintln!("consensus s={s} partition={partition:?}: violations {} slashed attackers {slashed_attackers} honest {slashed_honest} height {} (base {base})", r.safety_violations, r.min_finalized_height);
+            eprintln!("consensus {attack:?} s={s} partition={partition:?} {duration_ms} ms: violations {} slashed attackers {slashed_attackers} honest {slashed_honest} height {} (base {base})", r.safety_violations, r.min_finalized_height);
             rows.push(json!({
+                "attack": format!("{attack:?}").to_lowercase(),
+                "duration_ms": duration_ms,
                 "attacker_gravity_share": s,
                 "network_adversary": partition.map(|d| format!("delays honest cross-half messages by {d} ms")).unwrap_or_else(|| "none".into()),
                 "beyond_stated_threshold": s > 1.0 / 3.0,
@@ -69,12 +92,15 @@ fn consensus(duration_ms: u64) -> Value {
                 "honest_min_height": r.min_finalized_height,
                 "honest_baseline_height": base,
                 "liveness_vs_baseline": r.min_finalized_height as f64 / base.max(1) as f64,
+                "second_half_blocks": late,
+                "second_half_baseline": base_late,
+                "second_half_vs_baseline": late as f64 / base_late.max(1) as f64,
                 "finality_ms": r.finality_ms,
                 "evidence_events": r.slashed,
             }));
         }
     }
-    json!({ "study": "equivocating validators: conflicting blocks to two honest halves, coalition votes for both and sends each vote only to the matching half",
+    json!({ "study": "equivocating validators (conflicting blocks to two honest halves, coalition votes for both and sends each vote only to the matching half) and silent validators (send nothing)",
             "setup": { "honest_validators": HONEST, "attacker_validators": ATTACKERS, "latency": "5 regions + 10 ms jitter", "duration_ms": duration_ms, "kind": "simulated" },
             "rows": rows })
 }
