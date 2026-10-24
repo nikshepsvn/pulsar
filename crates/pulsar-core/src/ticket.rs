@@ -26,26 +26,28 @@ fn to_input(b: u8) -> i8 {
     (b & 127) as i8 - 64
 }
 
-/// First `len` entries of row x of a fallback A: A expands by rows and B by columns, so a
-/// verifier regenerates any block, or a whole row block of A or column block of B, cheaply.
-pub fn fallback_a_row(beacon: &Hash32, miner: &Hash32, nonce: u64, x: usize, len: usize) -> Vec<i8> {
+fn fallback_stream(beacon: &Hash32, miner: &Hash32, nonce: u64, label: &[u8], index: usize, start: usize, len: usize) -> Vec<i8> {
     let mut bytes = vec![0u8; len];
-    crate::hash::xof(&fallback_key(beacon, miner, nonce), b"A", x as u64, &mut bytes);
+    crate::hash::xof_at(&fallback_key(beacon, miner, nonce), label, index as u64, start as u64, &mut bytes);
     bytes.into_iter().map(to_input).collect()
 }
 
-/// First `len` entries of column y of a fallback B.
-pub fn fallback_b_col(beacon: &Hash32, miner: &Hash32, nonce: u64, y: usize, len: usize) -> Vec<i8> {
-    let mut bytes = vec![0u8; len];
-    crate::hash::xof(&fallback_key(beacon, miner, nonce), b"B", y as u64, &mut bytes);
-    bytes.into_iter().map(to_input).collect()
+/// Entries start..start+len of row x of a fallback A: A expands by rows and B by columns, so
+/// a verifier regenerates any block, or a whole row block of A or column block of B, cheaply.
+pub fn fallback_a_row(beacon: &Hash32, miner: &Hash32, nonce: u64, x: usize, start: usize, len: usize) -> Vec<i8> {
+    fallback_stream(beacon, miner, nonce, b"A", x, start, len)
+}
+
+/// Entries start..start+len of column y of a fallback B.
+pub fn fallback_b_col(beacon: &Hash32, miner: &Hash32, nonce: u64, y: usize, start: usize, len: usize) -> Vec<i8> {
+    fallback_stream(beacon, miner, nonce, b"B", y, start, len)
 }
 
 /// Inputs of fallback mining, row-major, in [−64, 63]: no miner chooses them, so no miner
 /// knows its product before computing it, and none can derive a layer from a known product.
 pub fn fallback_inputs(beacon: &Hash32, miner: &Hash32, nonce: u64, n: usize) -> (Vec<i8>, Vec<i8>) {
-    let a = (0..n).flat_map(|x| fallback_a_row(beacon, miner, nonce, x, n)).collect();
-    let cols: Vec<Vec<i8>> = (0..n).map(|y| fallback_b_col(beacon, miner, nonce, y, n)).collect();
+    let a = (0..n).flat_map(|x| fallback_a_row(beacon, miner, nonce, x, 0, n)).collect();
+    let cols: Vec<Vec<i8>> = (0..n).map(|y| fallback_b_col(beacon, miner, nonce, y, 0, n)).collect();
     let b = (0..n * n).map(|e| cols[e % n][e / n]).collect();
     (a, b)
 }
@@ -59,10 +61,9 @@ pub fn fallback_ids(beacon: &Hash32, miner: &Hash32, nonce: u64) -> (Hash32, Has
 
 fn fallback_blocks(t: &Ticket, p: &SliceParams) -> (Vec<i8>, Vec<i8>) {
     let (i, j, l) = (t.i as usize, t.j as usize, t.l as usize);
-    let end = (l + 1) * p.r;
-    let a = (0..p.t).flat_map(|x| fallback_a_row(&t.beacon, &t.miner, t.nonce, i * p.t + x, end)[l * p.r..].to_vec()).collect();
-    let cols: Vec<Vec<i8>> = (0..p.t).map(|y| fallback_b_col(&t.beacon, &t.miner, t.nonce, j * p.t + y, end)).collect();
-    let b = (0..p.r * p.t).map(|e| cols[e % p.t][l * p.r + e / p.t]).collect();
+    let a = (0..p.t).flat_map(|x| fallback_a_row(&t.beacon, &t.miner, t.nonce, i * p.t + x, l * p.r, p.r)).collect();
+    let cols: Vec<Vec<i8>> = (0..p.t).map(|y| fallback_b_col(&t.beacon, &t.miner, t.nonce, j * p.t + y, l * p.r, p.r)).collect();
+    let b = (0..p.r * p.t).map(|e| cols[e % p.t][e / p.t]).collect();
     (a, b)
 }
 

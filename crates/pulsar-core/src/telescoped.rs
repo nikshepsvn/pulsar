@@ -213,7 +213,7 @@ fn regen_x1_rows(t: &CorrTicket, p: &SliceParams, seed: &Hash32, el: &[Vec<i8>],
     (0..p.t)
         .map(|x| {
             let mut xa = vec![0i32; p.s];
-            for (c, v) in fallback_a_row(&t.beacon, &t.miner, t.nonce, t.i as usize * p.t + x, p.n).into_iter().enumerate() {
+            for (c, v) in fallback_a_row(&t.beacon, &t.miner, t.nonce, t.i as usize * p.t + x, 0, p.n).into_iter().enumerate() {
                 xa[fp[c]] += v as i32;
                 xa[fm[c]] -= v as i32;
             }
@@ -230,7 +230,7 @@ fn regen_w2_cols(t: &CorrTicket, p: &SliceParams, seed: &Hash32, fr: &[Vec<i8>],
     (0..p.t)
         .map(|y| {
             let mut yb = vec![0i32; p.s];
-            for (c, v) in fallback_b_col(&t.beacon, &t.miner, t.nonce, t.j as usize * p.t + y, p.n).into_iter().enumerate() {
+            for (c, v) in fallback_b_col(&t.beacon, &t.miner, t.nonce, t.j as usize * p.t + y, 0, p.n).into_iter().enumerate() {
                 let bp = v as i32 + fr[y][fp[c]] as i32 - fr[y][fm[c]] as i32;
                 yb[ep[c]] += bp;
                 yb[em[c]] -= bp;
@@ -384,6 +384,10 @@ mod tests {
         assert!(a.iter().chain(&b).all(|v| (-64..=63).contains(v)));
         assert_ne!(a, fallback_inputs(&[1; 32], &[2; 32], 10, 128).0);
         assert_ne!(a, fallback_inputs(&[1; 32], &[3; 32], 9, 128).0);
+        // A seek into the stream gives the same bytes as reading up to them.
+        let row = crate::ticket::fallback_a_row(&[1; 32], &[2; 32], 9, 5, 0, 128);
+        assert_eq!(crate::ticket::fallback_a_row(&[1; 32], &[2; 32], 9, 5, 70, 41), row[70..111]);
+        assert_eq!(&a[5 * 128..6 * 128], &row[..]);
         assert_eq!(layer_target(1 << 40, &params()), (1u64 << 40) * 160 / 128);
     }
 
