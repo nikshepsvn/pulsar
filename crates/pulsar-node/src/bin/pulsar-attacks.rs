@@ -234,6 +234,14 @@ fn deanon() -> Value {
             "kind": "simulated (network model, no consensus)", "votes_per_cell": votes, "rows": rows })
 }
 
+/// Chance a coalition with gravity share `s` routes a job to itself when it may withhold
+/// its own blocks at the end of the routing window. Leading the last k blocks before a beat
+/// (probability s^k(1−s)), it can publish or withhold each of them: 2^k candidate routing
+/// hashes, of which it keeps the best. Without withholding this is just s.
+fn self_route_with_withholding(s: f64) -> f64 {
+    (0..40).map(|k| s.powi(k) * (1.0 - s) * (1.0 - (1.0 - s).powf(2f64.powi(k)))).sum()
+}
+
 fn demand(duration_ms: u64) -> Value {
     let rows: Vec<Value> = [0.15, 0.20, 0.33]
         .iter()
@@ -270,6 +278,7 @@ fn demand(duration_ms: u64) -> Value {
             let f = 1_000.0;
             let bf = params.job_bonus as f64 / f;
             let formula = s * ((1.0 - params.fee_burn) + bf) - 1.0;
+            let p_w = self_route_with_withholding(s);
             eprintln!("demand s={s}: settled {jobs}, to coalition {to_self}, net {net}, mc frac {frac:.4}");
             json!({
                 "coalition_gravity_share": s,
@@ -280,6 +289,9 @@ fn demand(duration_ms: u64) -> Value {
                 "routing_mc_fraction_to_coalition": frac,
                 "formula_return_per_fee_unit": formula,
                 "max_safe_bonus_over_fee": 1.0 / s - 1.0 + params.fee_burn,
+                "self_route_with_withholding": p_w,
+                "formula_return_with_withholding": p_w * ((1.0 - params.fee_burn) + bf) - 1.0,
+                "max_safe_bonus_over_fee_with_withholding": 1.0 / p_w - 1.0 + params.fee_burn,
                 "fee": f, "burn": params.fee_burn, "bonus": params.job_bonus,
             })
         })
