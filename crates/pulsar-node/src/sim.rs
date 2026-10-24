@@ -7,7 +7,6 @@ use crate::node::{Behavior, Node, Out, TimerKind};
 use crate::params::{devnet_genesis, user_key, ChainParams, Genesis};
 use crate::types::*;
 use pulsar_core::matrix::sample_matrix;
-use pulsar_core::mine_cpu::slice_score;
 use pulsar_core::ticket::MinerJob;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -328,28 +327,19 @@ impl Sim {
         }
     }
 
-    /// One real mining job: random inputs, every slice scored, winners submitted.
+    /// One real mining job: beacon-derived fallback inputs, every main slice and both
+    /// correction layers scored, winners submitted.
     fn mine(&mut self, i: usize) {
         if self.nodes[i].behavior == Behavior::Silent {
             return;
         }
         let Some((_, beacon, target, miner)) = self.nodes[i].mining_context() else { return };
         self.mine_round[i] += 1;
-        let p = self.cfg.params.slice;
-        let tag = (i as u64) << 32 | self.mine_round[i];
-        let job = MinerJob::new(p, beacon, miner, sample_matrix(p.n, tag * 2), sample_matrix(p.n, tag * 2 + 1));
-        let (ap, bp) = job.noisy_inputs();
-        let nb = p.row_blocks();
-        for bi in 0..nb {
-            for bj in 0..nb {
-                for l in 0..p.chunks() {
-                    if slice_score(&ap, &bp, &job.seed, &p, bi, bj, l) < target {
-                        let bytes = job.ticket(bi as u32, bj as u32, l as u32).to_bytes();
-                        let outs = self.nodes[i].submit_tx(self.now, Tx::Ticket { miner: i as u16, bytes });
-                        self.dispatch(i, outs);
-                    }
-                }
-            }
+        let job = MinerJob::fallback(self.cfg.params.slice, beacon, miner, self.mine_round[i]);
+        let (main, corr) = crate::node::cpu_scores(&job);
+        for tx in crate::node::mined_tickets(&job, i as u16, target, &main, Some(&corr)) {
+            let outs = self.nodes[i].submit_tx(self.now, tx);
+            self.dispatch(i, outs);
         }
     }
 

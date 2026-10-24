@@ -130,18 +130,20 @@ export const parseTicket = (bytes, p) => {
   const [beacon, miner, rootA, rootB] = [take(32), take(32), take(32), take(32)];
   const [i, j, l] = [u32(), u32(), u32()];
   const fold = [u32(), u32()];
+  // Fallback nonce (0 for a job's inputs): kept as raw bytes, the verifier doesn't use it.
+  const nonce = take(8);
   const aBlock = new Int8Array(take(p.t * p.r).buffer);
   const bBlock = new Int8Array(take(p.r * p.t).buffer);
   const path = () => Array.from({ length: take(1)[0] }, () => take(32));
   const [aPath, bPath] = [path(), path()];
   if (at !== bytes.length) throw new Error('trailing bytes after the ticket');
-  return { beacon, miner, rootA, rootB, i, j, l, fold, aBlock, bBlock, aPath, bPath };
+  return { beacon, miner, rootA, rootB, i, j, l, fold, nonce, aBlock, bBlock, aPath, bPath };
 };
 
 export const encodeTicket = (tk) => {
   const paths = [tk.aPath, tk.bPath].flatMap((ps) => [Uint8Array.of(ps.length), ...ps]);
   const blocks = [new Uint8Array(tk.aBlock.buffer), new Uint8Array(tk.bBlock.buffer)];
-  return concat([tk.beacon, tk.miner, tk.rootA, tk.rootB, u32le(tk.i), u32le(tk.j), u32le(tk.l), u32le(tk.fold[0]), u32le(tk.fold[1]), ...blocks, ...paths]);
+  return concat([tk.beacon, tk.miner, tk.rootA, tk.rootB, u32le(tk.i), u32le(tk.j), u32le(tk.l), u32le(tk.fold[0]), u32le(tk.fold[1]), tk.nonce, ...blocks, ...paths]);
 };
 
 const now = () => performance.now();

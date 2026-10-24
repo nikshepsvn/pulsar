@@ -119,3 +119,33 @@ fn an_unworked_ticket_is_neither_kept_nor_relayed() {
     let outs = node.submit_tx(10, Tx::Ticket { miner: 1, bytes: t.to_bytes() });
     assert!(!outs.iter().any(|o| matches!(o, Out::Broadcast(Msg::Tx(_)))), "an unworked ticket must not be relayed");
 }
+
+#[test]
+fn the_correction_is_mined_on_beacon_inputs_and_chosen_inputs_win_nothing() {
+    use pulsar_core::matrix::sample_matrix;
+    use pulsar_core::telescoped::CorrTicket;
+    use pulsar_core::ticket::{MinerJob, Ticket};
+    use pulsar_node::params::identity;
+
+    // Construction T on chain: miners mine beacon-derived inputs, and both correction layers
+    // win tickets in proportion to their depth.
+    let mut cfg = SimConfig::small(5);
+    cfg.duration_ms = 30_000;
+    let (sim, r) = run(cfg);
+    let l = &sim.nodes[0].ledger;
+    let p = l.params.slice;
+    let main = l.ticket_bytes.values().filter(|b| Ticket::from_bytes(b, &p).is_some()).count();
+    let corr = l.ticket_bytes.values().filter(|b| CorrTicket::from_bytes(b, &p).is_some()).count();
+    println!("accepted: {main} main, {corr} correction (depth ratio 2s/n = {:.2})", 2.0 * p.s as f64 / p.n as f64);
+    assert!(main > 0 && corr > 0, "both kinds of work win tickets");
+    assert_eq!(main + corr, r.tickets_accepted);
+    assert!(l.ticket_bytes.values().all(|b| Ticket::from_bytes(b, &p).map(|t| t.nonce > 0).unwrap_or(true)), "fallback nonces");
+
+    // An honestly computed ticket on inputs the miner chose is refused: a miner that knows its
+    // product could derive one layer from the others.
+    let orbit = l.params.orbit_of(l.last_view);
+    let beacon = l.beacon(orbit).unwrap();
+    let chosen = MinerJob::new(p, beacon, identity(1).miner_id, sample_matrix(p.n, 5), sample_matrix(p.n, 6));
+    let err = l.check_ticket(1, &chosen.ticket(0, 0, 0).to_bytes(), orbit).unwrap_err();
+    assert!(err.contains("not bound"), "{err}");
+}

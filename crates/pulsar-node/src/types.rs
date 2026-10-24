@@ -172,6 +172,9 @@ pub enum Tx {
     },
     /// A winning slice ticket mined by validator `miner`.
     Ticket { miner: ValidatorId, bytes: Vec<u8> },
+    /// A winning slice of a correction layer (Construction T): the noise correction is mined
+    /// work too, so a miner that skips it loses those tickets.
+    CorrTicket { miner: ValidatorId, bytes: Vec<u8> },
     /// A paid inference job. The fee is locked; routing picks the server later.
     JobPost {
         poster: AccountId,

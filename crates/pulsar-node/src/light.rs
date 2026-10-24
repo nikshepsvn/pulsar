@@ -13,7 +13,9 @@ use crate::ledger::{ticket_root, Ledger};
 use crate::params::{ChainParams, Genesis};
 use crate::types::*;
 use pulsar_core::merkle::{leaf_hash, verify_path_exact, MerkleTree};
+use pulsar_core::telescoped::{verify_corr, CorrTicket};
 use pulsar_core::ticket::{verify, Ticket};
+use pulsar_core::SliceParams;
 use pulsar_crypto::bls::{self, PkBytes, SigBytes};
 use std::collections::{BTreeMap, HashSet};
 
@@ -154,9 +156,20 @@ impl LightClient {
     pub fn sample_ticket(&mut self, orbit: u64, bytes: &[u8], index: usize, count: usize, path: &[Hash]) -> bool {
         self.bytes += (bytes.len() + 32 * path.len() + 16) as u64;
         let Some((_, root)) = self.ticket_roots.iter().find(|(o, _)| *o == orbit) else { return false };
-        let Some(t) = Ticket::from_bytes(bytes, &self.params.slice) else { return false };
-        verify_path_exact(root, &leaf_hash(&t.id()), index, path, count) && verify(&t, &self.params.slice, u64::MAX).is_ok()
+        let p = &self.params.slice;
+        let Some(id) = ticket_id(bytes, p) else { return false };
+        let valid = match Ticket::from_bytes(bytes, p) {
+            Some(t) => verify(&t, p, u64::MAX).is_ok(),
+            None => CorrTicket::from_bytes(bytes, p).is_some_and(|t| verify_corr(&t, p, u64::MAX).is_ok()),
+        };
+        verify_path_exact(root, &leaf_hash(&id), index, path, count) && valid
     }
+}
+
+/// Id of a stored ticket of either kind (a main slice or a correction layer). Each format checks
+/// its exact length, so at most one parses.
+pub fn ticket_id(bytes: &[u8], p: &SliceParams) -> Option<Hash> {
+    Ticket::from_bytes(bytes, p).map(|t| t.id()).or_else(|| CorrTicket::from_bytes(bytes, p).map(|t| t.id(p)))
 }
 
 /// Server side: the handoff certificate for `orbit` from the votes collected so far, if

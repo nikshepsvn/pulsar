@@ -158,6 +158,38 @@ pub struct Node {
     failed_in_row: u32,
 }
 
+/// Winning tickets of one mined job: main chunks from `main` ([i][j][l] scores) and, when
+/// given, both correction layers ([i][j][layer] scores) of Construction T, whose target scales
+/// with their depth. The correction's gather blocks are built only if one of its slices won.
+pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64], corr: Option<&[u64]>) -> Vec<Tx> {
+    let p = job.params;
+    let (nb, nc) = (p.row_blocks(), p.chunks());
+    let mut out: Vec<Tx> = main
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s < target)
+        .map(|(k, _)| Tx::Ticket { miner: id, bytes: job.ticket((k / (nb * nc)) as u32, ((k / nc) % nb) as u32, (k % nc) as u32).to_bytes() })
+        .collect();
+    let corr_target = pulsar_core::telescoped::layer_target(target, &p);
+    let winners: Vec<usize> = corr.unwrap_or(&[]).iter().enumerate().filter(|(_, s)| **s < corr_target).map(|(k, _)| k).collect();
+    if !winners.is_empty() {
+        let tel = pulsar_core::telescoped::telescope(job);
+        for k in winners {
+            let t = job.corr_ticket(&tel, (k / (nb * 2)) as u32, ((k / 2) % nb) as u32, (k % 2) as u8);
+            out.push(Tx::CorrTicket { miner: id, bytes: t.to_bytes() });
+        }
+    }
+    out
+}
+
+/// CPU scores of one job: every main slice, and both correction layers of every block.
+pub fn cpu_scores(job: &MinerJob) -> (Vec<u64>, Vec<u64>) {
+    let (ap, bp) = job.noisy_inputs();
+    let main = pulsar_core::mine_cpu::all_scores(&ap, &bp, &job.seed, &job.params);
+    let tel = pulsar_core::telescoped::telescope(job);
+    (main, pulsar_core::telescoped::correction_scores(job, &tel))
+}
+
 fn genesis_header() -> Header {
     Header { height: 0, view: 0, parent: [0; 32], parent_view: 0, proposer: 0, tx_root: [0; 32], time_ms: 0, beacon_vrf: [0; 96] }
 }
@@ -900,9 +932,14 @@ impl Node {
         // product must fold to it. Unchecked tickets would let a miner skip the multiply and
         // have validators find its winners. A rejected ticket isn't marked seen, so one that
         // failed only because this ledger lagged can arrive again.
-        if let Tx::Ticket { miner, bytes } = &tx {
-            let orbit = self.params.orbit_of(self.view.max(self.ledger.last_view));
-            if let Err(reason) = self.ledger.check_ticket(*miner, bytes, orbit) {
+        let orbit = self.params.orbit_of(self.view.max(self.ledger.last_view));
+        let checked = match &tx {
+            Tx::Ticket { miner, bytes } => Some(self.ledger.check_ticket(*miner, bytes, orbit)),
+            Tx::CorrTicket { miner, bytes } => Some(self.ledger.check_corr_ticket(*miner, bytes, orbit)),
+            _ => None,
+        };
+        if let Some(checked) = checked {
+            if let Err(reason) = checked {
                 // Remember definite failures so a resent forgery costs a lookup, not a
                 // verification. A beacon this ledger doesn't know yet may become valid.
                 if !reason.starts_with("stale or unknown beacon") {

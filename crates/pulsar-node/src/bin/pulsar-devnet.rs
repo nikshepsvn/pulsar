@@ -113,7 +113,7 @@ async fn light_probe(port: u16, genesis: &pulsar_node::params::Genesis) -> serde
             if tickets.is_empty() {
                 continue;
             }
-            let ids: Vec<_> = tickets.iter().filter_map(|t| pulsar_core::ticket::Ticket::from_bytes(t, &genesis.params.slice)).map(|t| pulsar_core::merkle::leaf_hash(&t.id())).collect();
+            let ids: Vec<_> = tickets.iter().filter_map(|t| pulsar_node::light::ticket_id(t, &genesis.params.slice)).map(|id| pulsar_core::merkle::leaf_hash(&id)).collect();
             let tree = pulsar_core::merkle::MerkleTree::from_leaves(ids);
             let idx = tickets.len() / 2;
             let path = tree.path(idx);

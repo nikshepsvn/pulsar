@@ -18,6 +18,22 @@ pub fn derive_seed(beacon: &Hash32, miner: &Hash32, root_a: &Hash32, root_b: &Ha
     hash_parts("pulsar v0 slice seed", &[beacon, miner, root_a, root_b])
 }
 
+/// Inputs of fallback mining, in [−64, 63]: no miner chooses them, so no miner knows its
+/// product before computing it, and none can derive a layer from a known product.
+pub fn fallback_inputs(beacon: &Hash32, miner: &Hash32, nonce: u64, n: usize) -> (Vec<i8>, Vec<i8>) {
+    let key = hash_parts("pulsar v1 fallback inputs", &[beacon, miner, &nonce.to_le_bytes()]);
+    let expand = |label: &[u8]| -> Vec<i8> {
+        (0..n)
+            .flat_map(|row| {
+                let mut bytes = vec![0u8; n];
+                crate::hash::xof(&key, label, row as u64, &mut bytes);
+                bytes.into_iter().map(|b| (b & 127) as i8 - 64)
+            })
+            .collect()
+    };
+    (expand(b"A"), expand(b"B"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
     pub beacon: Hash32,
@@ -27,6 +43,9 @@ pub struct Ticket {
     pub i: u32,
     pub j: u32,
     pub l: u32,
+    /// Fallback mining: the nonce whose beacon-derived inputs the roots commit to (0 for a
+    /// job's inputs). Lets the ledger check that the miner did not choose its inputs.
+    pub nonce: u64,
     /// The slice's fold, as the miner computed it. The ticket hash is checked on this claim
     /// first, and verification then requires the product to fold to exactly it: a miner who
     /// skipped the multiply would have to guess 64 bits, instead of letting validators run the
@@ -71,8 +90,8 @@ impl Ticket {
         )
     }
 
-    /// Wire encoding: four hashes, three indices, the two fold lanes, two blocks, two paths
-    /// with length bytes.
+    /// Wire encoding: four hashes, three indices, the two fold lanes, the nonce, two blocks, two
+    /// paths with length bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.encoded_len());
         for h in [&self.beacon, &self.miner, &self.root_a, &self.root_b] {
@@ -81,6 +100,7 @@ impl Ticket {
         for v in [self.i, self.j, self.l, self.fold.0, self.fold.1] {
             out.extend_from_slice(&v.to_le_bytes());
         }
+        out.extend_from_slice(&self.nonce.to_le_bytes());
         out.extend_from_slice(as_bytes(&self.a_block));
         out.extend_from_slice(as_bytes(&self.b_block));
         for path in [&self.a_path, &self.b_path] {
@@ -91,7 +111,7 @@ impl Ticket {
     }
 
     pub fn encoded_len(&self) -> usize {
-        4 * 32 + 20 + self.a_block.len() + self.b_block.len() + 2 + 32 * (self.a_path.len() + self.b_path.len())
+        4 * 32 + 28 + self.a_block.len() + self.b_block.len() + 2 + 32 * (self.a_path.len() + self.b_path.len())
     }
 
     pub fn from_bytes(bytes: &[u8], p: &SliceParams) -> Option<Self> {
@@ -112,6 +132,7 @@ impl Ticket {
         let u = |b: &[u8]| u32::from_le_bytes(b.try_into().unwrap());
         let (i, j, l) = (u(take(4)?), u(take(4)?), u(take(4)?));
         let fold = (u(take(4)?), u(take(4)?));
+        let nonce = u64::from_le_bytes(take(8)?.try_into().unwrap());
         let to_i8 = |b: &[u8]| b.iter().map(|&x| x as i8).collect::<Vec<i8>>();
         let a_block = to_i8(take(p.t * p.r)?);
         let b_block = to_i8(take(p.r * p.t)?);
@@ -125,7 +146,7 @@ impl Ticket {
         if !cur.is_empty() {
             return None; // trailing bytes: reject so one ticket has one encoding
         }
-        Some(Self { beacon, miner, root_a, root_b, i, j, l, fold, a_block, b_block, a_path, b_path })
+        Some(Self { beacon, miner, root_a, root_b, i, j, l, nonce, fold, a_block, b_block, a_path, b_path })
     }
 }
 
@@ -174,6 +195,8 @@ pub struct MinerJob {
     pub tree_b: MerkleTree,
     pub seed: Hash32,
     pub noise: NoiseFactors,
+    /// Nonce of beacon-derived fallback inputs (0 when the inputs are a job's).
+    pub nonce: u64,
 }
 
 impl MinerJob {
@@ -183,7 +206,14 @@ impl MinerJob {
         let tree_b = commit_b(&b, &params);
         let seed = derive_seed(&beacon, &miner, &tree_a.root(), &tree_b.root());
         let noise = full_noise(&seed, &params);
-        Self { params, beacon, miner, a, b, tree_a, tree_b, seed, noise }
+        Self { params, beacon, miner, a, b, tree_a, tree_b, seed, noise, nonce: 0 }
+    }
+
+    /// A fallback mining job: inputs expanded from the beacon, the miner and a nonce, so the
+    /// miner neither chooses them nor knows their product (research/useful-gap.md §5).
+    pub fn fallback(params: SliceParams, beacon: Hash32, miner: Hash32, nonce: u64) -> Self {
+        let (a, b) = fallback_inputs(&beacon, &miner, nonce, params.n);
+        Self { nonce, ..Self::new(params, beacon, miner, a, b) }
     }
 
     pub fn noisy_inputs(&self) -> (Vec<i8>, Vec<i8>) {
@@ -204,6 +234,7 @@ impl MinerJob {
             i,
             j,
             l,
+            nonce: self.nonce,
             fold: fold(&slice_product(&ap, &bp, p.t, p.r)),
             a_block: a_blk,
             b_block: b_blk,

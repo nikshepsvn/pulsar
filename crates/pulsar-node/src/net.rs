@@ -8,7 +8,6 @@ use crate::node::{Node, Out, TimerKind};
 use crate::params::{user_key, Genesis};
 use crate::types::*;
 use pulsar_core::matrix::sample_matrix;
-use pulsar_core::mine_cpu::slice_score;
 use pulsar_core::ticket::MinerJob;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -212,20 +211,18 @@ fn spawn_light_server(port: u16, snap: Arc<Mutex<LightSnapshot>>) {
     });
 }
 
-/// Every slice's score, laid out [i][j][l]: on the GPU when asked and built with `metal`.
-fn score_slices(job: &MinerJob, gpu: Option<&Gpu>) -> Vec<u64> {
+/// Main slice scores ([i][j][l]) and correction-layer scores ([i][j][layer]): on the GPU when
+/// asked and built with `metal` (Construction T's telescoped mode), else on the CPU.
+fn score_slices(job: &MinerJob, gpu: Option<&Gpu>) -> (Vec<u64>, Vec<u64>) {
     #[cfg(feature = "metal")]
     if let Some(g) = gpu {
-        if let Ok(run) = g.mine_job(job, pulsar_metal::Output::TicketsOnly) {
-            return run.scores;
+        if let Ok(run) = g.mine_job(job, pulsar_metal::Output::Telescoped) {
+            return (run.scores, run.correction_scores);
         }
     }
     #[cfg(not(feature = "metal"))]
     let _ = gpu;
-    let p = job.params;
-    let (ap, bp) = job.noisy_inputs();
-    let nb = p.row_blocks();
-    (0..nb * nb * p.chunks()).map(|k| slice_score(&ap, &bp, &job.seed, &p, k / (nb * p.chunks()), (k / p.chunks()) % nb, k % p.chunks())).collect()
+    crate::node::cpu_scores(job)
 }
 
 #[cfg(feature = "metal")]
@@ -244,7 +241,8 @@ fn open_gpu(wanted: bool) -> Option<Gpu> {
     None
 }
 
-/// Real mining on a background OS thread: random inputs, every slice scored (GPU or CPU).
+/// Real mining on a background OS thread: beacon-derived fallback inputs, every main slice and
+/// both correction layers scored (GPU or CPU).
 #[allow(clippy::too_many_arguments)]
 fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64, busy_us: Arc<AtomicU64>, gpu: bool) {
     if jobs_per_s <= 0.0 {
@@ -257,14 +255,10 @@ fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<
             let t0 = now_ms();
             if let Some((_, beacon, target, miner)) = *ctx.lock().unwrap() {
                 round += 1;
-                let tag = (id as u64) << 40 | round;
-                let job = MinerJob::new(params, beacon, miner, sample_matrix(params.n, tag * 2), sample_matrix(params.n, tag * 2 + 1));
-                let (nb, nc) = (params.row_blocks(), params.chunks());
-                for (k, score) in score_slices(&job, gpu.as_ref()).into_iter().enumerate() {
-                    if score < target {
-                        let bytes = job.ticket((k / (nb * nc)) as u32, ((k / nc) % nb) as u32, (k % nc) as u32).to_bytes();
-                        let _ = inbox.send(Input::LocalTx(Tx::Ticket { miner: id, bytes }));
-                    }
+                let job = MinerJob::fallback(params, beacon, miner, round);
+                let (main, corr) = score_slices(&job, gpu.as_ref());
+                for tx in crate::node::mined_tickets(&job, id, target, &main, Some(&corr)) {
+                    let _ = inbox.send(Input::LocalTx(tx));
                 }
             }
             let spent = now_ms() - t0;

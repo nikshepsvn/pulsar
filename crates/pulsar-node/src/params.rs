@@ -73,7 +73,8 @@ impl ChainParams {
             bench_checkpoints: 10,
             min_block_ms: 150,
             max_txs_per_block: 400,
-            slice: SliceParams { n: 512, t: 64, r: 256, s: 257, noise: NoiseKind::PermPath },
+            // s a multiple of 32 so the GPU miner tiles Construction T's correction layers.
+            slice: SliceParams { n: 512, t: 64, r: 256, s: 288, noise: NoiseKind::PermPath },
         }
     }
 
