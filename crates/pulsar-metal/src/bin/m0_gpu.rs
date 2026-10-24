@@ -94,6 +94,19 @@ fn main() -> Result<(), String> {
             }
         }
     }
+    // Raw samples, so a run on a shared GPU can be judged by its minimum (the run least
+    // disturbed by other work) as well as its median.
+    let samples = json!({ "mine_ms": mine_s.iter().map(|x| x * 1e3).collect::<Vec<_>>(),
+                          "mine_with_product_ms": mine_c_s.iter().map(|x| x * 1e3).collect::<Vec<_>>(),
+                          "noise_apply_ms": noise_s.iter().map(|x| x * 1e3).collect::<Vec<_>>(),
+                          "useful_pipeline_ms": useful_s.iter().map(|x| x * 1e3).collect::<Vec<_>>(),
+                          "gemm_ms": gemm_s.iter().map(|x| x * 1e3).collect::<Vec<_>>() });
+    let min = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+    let mins = json!({ "gemm_ms": min(&gemm_s) * 1e3, "mine_ms": min(&mine_s) * 1e3, "mine_with_product_ms": min(&mine_c_s) * 1e3,
+                       "noise_apply_ms": min(&noise_s) * 1e3, "useful_pipeline_ms": min(&useful_s) * 1e3,
+                       "overhead_mine_vs_gemm": min(&mine_c_s) / min(&gemm_s) - 1.0,
+                       "overhead_incl_noise_vs_gemm": (min(&mine_c_s) + min(&noise_s)) / min(&gemm_s) - 1.0,
+                       "overhead_useful_vs_gemm": min(&useful_s) / min(&gemm_s) - 1.0 });
     let med = |v: &mut Vec<f64>| {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v[v.len() / 2]
@@ -144,6 +157,8 @@ fn main() -> Result<(), String> {
         "useful_pipeline_ms": useful * 1e3,
         "overhead_useful_vs_gemm": useful / gemm - 1.0,
         "useful_product_mismatches_of_256": useful_mismatches,
+        "min_of_samples": mins,
+        "samples": samples,
         "verify_us": { "p50": percentile(&verify_us, 0.5), "p90": percentile(&verify_us, 0.9),
                        "p99": percentile(&verify_us, 0.99), "mean": verify_us.iter().sum::<f64>() / verify_us.len() as f64,
                        "samples": verify_us.len() },
