@@ -1,0 +1,278 @@
+{
+  "study": "liveness rules, A/B on identical simulated scenarios",
+  "old": "c94184c",
+  "new": "c3818ea",
+  "kind": "simulated",
+  "rows": [
+    {
+      "attack": "equivocate",
+      "share": 0.15,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 140,
+        "liveness_vs_baseline": 0.36939313984168864,
+        "second_half_vs_baseline": 0.3229166666666667
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 364,
+        "liveness_vs_baseline": 0.9604221635883905,
+        "second_half_vs_baseline": 0.96875
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.2,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 112,
+        "liveness_vs_baseline": 0.2955145118733509,
+        "second_half_vs_baseline": 0.265625
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 360,
+        "liveness_vs_baseline": 0.9498680738786279,
+        "second_half_vs_baseline": 0.9791666666666666
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.33,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 52,
+        "liveness_vs_baseline": 0.13720316622691292,
+        "second_half_vs_baseline": 0.15104166666666666
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 337,
+        "liveness_vs_baseline": 0.8891820580474934,
+        "second_half_vs_baseline": 0.9479166666666666
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.4,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 9,
+        "liveness_vs_baseline": 0.023746701846965697,
+        "second_half_vs_baseline": 0.0
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 20,
+        "liveness_vs_baseline": 0.052770448548812667,
+        "second_half_vs_baseline": 0.0
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.15,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 140,
+        "liveness_vs_baseline": 0.36939313984168864,
+        "second_half_vs_baseline": 0.3177083333333333
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 269,
+        "liveness_vs_baseline": 0.7097625329815304,
+        "second_half_vs_baseline": 0.7395833333333334
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.2,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 110,
+        "liveness_vs_baseline": 0.29023746701846964,
+        "second_half_vs_baseline": 0.2552083333333333
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 239,
+        "liveness_vs_baseline": 0.6306068601583114,
+        "second_half_vs_baseline": 0.6822916666666666
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.33,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 49,
+        "liveness_vs_baseline": 0.12928759894459102,
+        "second_half_vs_baseline": 0.13541666666666666
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 189,
+        "liveness_vs_baseline": 0.49868073878627966,
+        "second_half_vs_baseline": 0.6145833333333334
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.4,
+      "network_adversary": "none",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 0,
+        "liveness_vs_baseline": 0.0,
+        "second_half_vs_baseline": 0.0
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 0,
+        "liveness_vs_baseline": 0.0,
+        "second_half_vs_baseline": 0.0
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.15,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 0,
+        "liveness_vs_baseline": 0.0,
+        "second_half_vs_baseline": 0.0
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 20,
+        "liveness_vs_baseline": 0.052770448548812667,
+        "second_half_vs_baseline": 0.052083333333333336
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.2,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 0,
+        "liveness_vs_baseline": 0.0,
+        "second_half_vs_baseline": 0.0
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 20,
+        "liveness_vs_baseline": 0.052770448548812667,
+        "second_half_vs_baseline": 0.052083333333333336
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.33,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 0,
+        "liveness_vs_baseline": 0.0,
+        "second_half_vs_baseline": 0.0
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 15,
+        "liveness_vs_baseline": 0.0395778364116095,
+        "second_half_vs_baseline": 0.03125
+      }
+    },
+    {
+      "attack": "equivocate",
+      "share": 0.4,
+      "network_adversary": "delays honest cross-half messages by 2000 ms",
+      "duration_ms": 60000,
+      "old": {
+        "safety_violations": 9,
+        "honest_min_height": 10,
+        "liveness_vs_baseline": 0.026385224274406333,
+        "second_half_vs_baseline": 0.0
+      },
+      "new": {
+        "safety_violations": 8,
+        "honest_min_height": 10,
+        "liveness_vs_baseline": 0.026385224274406333,
+        "second_half_vs_baseline": 0.0
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.15,
+      "network_adversary": "none",
+      "duration_ms": 300000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 955,
+        "liveness_vs_baseline": 0.5052910052910053,
+        "second_half_vs_baseline": 0.6466244725738397
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 1700,
+        "liveness_vs_baseline": 0.8994708994708994,
+        "second_half_vs_baseline": 0.9514767932489452
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.2,
+      "network_adversary": "none",
+      "duration_ms": 300000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 816,
+        "liveness_vs_baseline": 0.43174603174603177,
+        "second_half_vs_baseline": 0.6054852320675106
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 1622,
+        "liveness_vs_baseline": 0.8582010582010582,
+        "second_half_vs_baseline": 0.9419831223628692
+      }
+    },
+    {
+      "attack": "silent",
+      "share": 0.33,
+      "network_adversary": "none",
+      "duration_ms": 300000,
+      "old": {
+        "safety_violations": 0,
+        "honest_min_height": 261,
+        "liveness_vs_baseline": 0.1380952380952381,
+        "second_half_vs_baseline": 0.14029535864978904
+      },
+      "new": {
+        "safety_violations": 0,
+        "honest_min_height": 1340,
+        "liveness_vs_baseline": 0.708994708994709,
+        "second_half_vs_baseline": 0.8565400843881856
+      }
+    }
+  ]
+}
