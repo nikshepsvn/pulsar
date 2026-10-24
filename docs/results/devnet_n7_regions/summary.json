@@ -1,32 +1,32 @@
 {
-  "checkpoints_dark_final": 364,
-  "checkpoints_total": 441,
+  "checkpoints_dark_final": 371,
+  "checkpoints_total": 448,
   "dark_finality_ms": {
-    "count": 364,
-    "max": 592,
-    "p50": 439,
-    "p90": 499,
-    "p99": 543
+    "count": 371,
+    "max": 535,
+    "p50": 431,
+    "p90": 484,
+    "p99": 524
   },
   "final_heights": [
-    956,
-    956,
-    956,
-    956,
-    956,
-    956,
-    956
+    968,
+    968,
+    968,
+    968,
+    968,
+    968,
+    968
   ],
   "finality_ms": {
-    "count": 6692,
-    "max": 758,
+    "count": 6776,
+    "max": 279,
     "p50": 200,
-    "p90": 228,
-    "p99": 318
+    "p90": 227,
+    "p99": 236
   },
   "height_disagreements": 0,
   "jobs_routed": 47,
-  "jobs_settled": 45,
+  "jobs_settled": 46,
   "light_client": {
     "finality_cert_verified": true,
     "handoff_absent_members": [
@@ -48,83 +48,83 @@
     "handoff_wire_bytes_total": 1424,
     "handoffs_followed": 6,
     "handoffs_served": 6,
-    "light_client_bytes": 202565,
+    "light_client_bytes": 4320,
     "payment_inclusion_verified": true,
     "ticket_samples": [
       {
-        "check_us": 302,
-        "ok": true,
-        "orbit": 0,
-        "wire_bytes": 33366
-      },
-      {
-        "check_us": 272,
-        "ok": true,
-        "orbit": 1,
-        "wire_bytes": 33366
-      },
-      {
         "check_us": 257,
         "ok": true,
-        "orbit": 2,
-        "wire_bytes": 33366
+        "orbit": 0,
+        "wire_bytes": 313
       },
       {
-        "check_us": 259,
+        "check_us": 244,
+        "ok": true,
+        "orbit": 1,
+        "wire_bytes": 313
+      },
+      {
+        "check_us": 236,
+        "ok": true,
+        "orbit": 2,
+        "wire_bytes": 281
+      },
+      {
+        "check_us": 299,
         "ok": true,
         "orbit": 3,
-        "wire_bytes": 33366
+        "wire_bytes": 316
       },
       {
-        "check_us": 242,
+        "check_us": 298,
         "ok": true,
         "orbit": 4,
-        "wire_bytes": 33366
+        "wire_bytes": 316
       },
       {
-        "check_us": 242,
+        "check_us": 293,
         "ok": true,
         "orbit": 5,
-        "wire_bytes": 33334
+        "wire_bytes": 316
       }
     ],
     "validators": 7
   },
   "miner": "metal",
   "miner_core_share": [
-    0.01,
-    0.01,
-    0.01,
-    0.009,
-    0.009,
-    0.009,
-    0.011
+    0.006,
+    0.006,
+    0.006,
+    0.006,
+    0.006,
+    0.006,
+    0.006
   ],
   "nodes_reporting": 7,
   "notarize_ms": {
-    "count": 6692,
-    "max": 641,
-    "p50": 125,
-    "p90": 166,
-    "p99": 218
+    "count": 6776,
+    "max": 213,
+    "p50": 126,
+    "p90": 162,
+    "p99": 202
   },
   "nullified_views": 0,
   "orbits_started": 6,
   "slashes": 0,
   "state_machine_core_share": [
-    0.069,
-    0.069,
-    0.065,
-    0.068,
-    0.068,
-    0.07,
-    0.07
+    0.056,
+    0.056,
+    0.054,
+    0.053,
+    0.053,
+    0.056,
+    0.056
   ],
   "tx_latency_ms": {
-    "count": 2371,
-    "max": 1017,
-    "p50": 333,
-    "p90": 435,
-    "p99": 647
+    "count": 2503,
+    "max": 583,
+    "p50": 332,
+    "p90": 423,
+    "p99": 498
   }
 }

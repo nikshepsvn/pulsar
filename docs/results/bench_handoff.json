@@ -12,7 +12,7 @@
       "previous_format_bytes": 385,
       "previous_mb_per_year_every_orbit": 3.37491,
       "verified": true,
-      "verify_ms": 2.321292
+      "verify_ms": 2.195875
     },
     {
       "absent": 1,
@@ -24,7 +24,7 @@
       "previous_format_bytes": 385,
       "previous_mb_per_year_every_orbit": 3.37491,
       "verified": true,
-      "verify_ms": 2.21025
+      "verify_ms": 2.0386670000000002
     },
     {
       "absent": 0,
@@ -36,7 +36,7 @@
       "previous_format_bytes": 559,
       "previous_mb_per_year_every_orbit": 4.900194,
       "verified": true,
-      "verify_ms": 1.986958
+      "verify_ms": 2.01425
     },
     {
       "absent": 1,
@@ -48,7 +48,7 @@
       "previous_format_bytes": 559,
       "previous_mb_per_year_every_orbit": 4.900194,
       "verified": true,
-      "verify_ms": 1.744916
+      "verify_ms": 1.904042
     },
     {
       "absent": 0,
@@ -60,7 +60,7 @@
       "previous_format_bytes": 1082,
       "previous_mb_per_year_every_orbit": 9.484812,
       "verified": true,
-      "verify_ms": 1.754875
+      "verify_ms": 1.801292
     },
     {
       "absent": 1,
@@ -72,7 +72,7 @@
       "previous_format_bytes": 1082,
       "previous_mb_per_year_every_orbit": 9.484812,
       "verified": true,
-      "verify_ms": 1.768208
+      "verify_ms": 1.796291
     },
     {
       "absent": 0,
@@ -84,7 +84,7 @@
       "previous_format_bytes": 3059,
       "previous_mb_per_year_every_orbit": 26.815194,
       "verified": true,
-      "verify_ms": 1.785792
+      "verify_ms": 1.890416
     },
     {
       "absent": 1,
@@ -96,7 +96,7 @@
       "previous_format_bytes": 3059,
       "previous_mb_per_year_every_orbit": 26.815194,
       "verified": true,
-      "verify_ms": 2.088
+      "verify_ms": 1.83975
     },
     {
       "absent": 3,
@@ -108,7 +108,7 @@
       "previous_format_bytes": 3059,
       "previous_mb_per_year_every_orbit": 26.815194,
       "verified": true,
-      "verify_ms": 2.085833
+      "verify_ms": 4.63075
     },
     {
       "absent": 0,
@@ -120,7 +120,7 @@
       "previous_format_bytes": 5965,
       "previous_mb_per_year_every_orbit": 52.28919,
       "verified": true,
-      "verify_ms": 1.695125
+      "verify_ms": 4.526583
     },
     {
       "absent": 1,
@@ -132,7 +132,7 @@
       "previous_format_bytes": 5965,
       "previous_mb_per_year_every_orbit": 52.28919,
       "verified": true,
-      "verify_ms": 1.777
+      "verify_ms": 27.089333
     },
     {
       "absent": 5,
@@ -144,7 +144,7 @@
       "previous_format_bytes": 5965,
       "previous_mb_per_year_every_orbit": 52.28919,
       "verified": true,
-      "verify_ms": 1.9407079999999999
+      "verify_ms": 4.692709
     },
     {
       "absent": 0,
@@ -156,7 +156,7 @@
       "previous_format_bytes": 8871,
       "previous_mb_per_year_every_orbit": 77.763186,
       "verified": true,
-      "verify_ms": 1.7545410000000001
+      "verify_ms": 3.5736660000000002
     },
     {
       "absent": 1,
@@ -168,7 +168,7 @@
       "previous_format_bytes": 8871,
       "previous_mb_per_year_every_orbit": 77.763186,
       "verified": true,
-      "verify_ms": 1.782958
+      "verify_ms": 3.015542
     },
     {
       "absent": 2,
@@ -180,7 +180,7 @@
       "previous_format_bytes": 8871,
       "previous_mb_per_year_every_orbit": 77.763186,
       "verified": true,
-      "verify_ms": 1.835166
+      "verify_ms": 3.777791
     },
     {
       "absent": 8,
@@ -192,7 +192,7 @@
       "previous_format_bytes": 8871,
       "previous_mb_per_year_every_orbit": 77.763186,
       "verified": true,
-      "verify_ms": 2.056083
+      "verify_ms": 12.050040999999998
     },
     {
       "absent": 0,
@@ -204,7 +204,7 @@
       "previous_format_bytes": 29215,
       "previous_mb_per_year_every_orbit": 256.09869,
       "verified": true,
-      "verify_ms": 1.3073329999999999
+      "verify_ms": 4.2849580000000005
     },
     {
       "absent": 1,
@@ -216,7 +216,7 @@
       "previous_format_bytes": 29215,
       "previous_mb_per_year_every_orbit": 256.09869,
       "verified": true,
-      "verify_ms": 1.2786250000000001
+      "verify_ms": 3.791084
     },
     {
       "absent": 5,
@@ -228,7 +228,7 @@
       "previous_format_bytes": 29215,
       "previous_mb_per_year_every_orbit": 256.09869,
       "verified": true,
-      "verify_ms": 1.513541
+      "verify_ms": 3.4052919999999998
     },
     {
       "absent": 25,
@@ -240,7 +240,7 @@
       "previous_format_bytes": 29215,
       "previous_mb_per_year_every_orbit": 256.09869,
       "verified": true,
-      "verify_ms": 1.967167
+      "verify_ms": 3.514208
     },
     {
       "absent": 0,
@@ -252,7 +252,7 @@
       "previous_format_bytes": 58277,
       "previous_mb_per_year_every_orbit": 510.856182,
       "verified": true,
-      "verify_ms": 0.92375
+      "verify_ms": 2.233375
     },
     {
       "absent": 1,
@@ -264,7 +264,7 @@
       "previous_format_bytes": 58277,
       "previous_mb_per_year_every_orbit": 510.856182,
       "verified": true,
-      "verify_ms": 0.884125
+      "verify_ms": 1.818917
     },
     {
       "absent": 10,
@@ -276,7 +276,7 @@
       "previous_format_bytes": 58277,
       "previous_mb_per_year_every_orbit": 510.856182,
       "verified": true,
-      "verify_ms": 1.033167
+      "verify_ms": 2.7647090000000003
     },
     {
       "absent": 50,
@@ -288,7 +288,7 @@
       "previous_format_bytes": 58277,
       "previous_mb_per_year_every_orbit": 510.856182,
       "verified": true,
-      "verify_ms": 1.5927499999999999
+      "verify_ms": 3.961834
     }
   ]
 }

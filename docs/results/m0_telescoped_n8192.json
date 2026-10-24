@@ -1,31 +1,31 @@
 {
   "correction": "fused: L.R subtracted inside the mine kernel; L, R built on the GPU",
-  "correction_prep_cpu_ms": 0.182625,
-  "correction_prep_ms": 7.6982919999999995,
+  "correction_prep_cpu_ms": 0.173458,
+  "correction_prep_ms": 10.144250000000001,
   "correction_theoretical_macs_fraction": 0.0703125,
-  "cpu_prep_s": 0.163718125,
+  "cpu_prep_s": 0.153191416,
   "device": "Apple M3",
-  "gemm_baseline_ms": 511.11041599999993,
-  "gemm_tmacs": 1.0756106639157204,
+  "gemm_baseline_ms": 447.08458299999995,
+  "gemm_tmacs": 1.2296461000714043,
   "gpu_cpu_score_mismatches_of_64": 0,
   "iters": 6,
   "min_of_samples": {
-    "gemm_ms": 471.19125,
-    "mine_ms": 482.420792,
-    "mine_with_product_ms": 496.249292,
-    "noise_apply_ms": 13.410708,
-    "overhead_incl_noise_vs_gemm": 0.08164147785002362,
-    "overhead_mine_vs_gemm": 0.05318019381726624,
-    "overhead_useful_vs_gemm": 0.21656731741092372,
-    "useful_pipeline_ms": 573.235875
+    "gemm_ms": 443.287917,
+    "mine_ms": 464.98287500000004,
+    "mine_with_product_ms": 474.970708,
+    "noise_apply_ms": 11.031041,
+    "overhead_incl_noise_vs_gemm": 0.09635686054578407,
+    "overhead_mine_vs_gemm": 0.07147226392818662,
+    "overhead_useful_vs_gemm": 0.2136932281869528,
+    "useful_pipeline_ms": 538.015543
   },
-  "mine_ms": 483.951417,
-  "mine_tmacs": 1.1359731464284566,
-  "mine_with_product_ms": 506.15304199999997,
-  "noise_apply_ms": 20.942208,
-  "overhead_incl_noise_vs_gemm": 0.03127471775100754,
-  "overhead_mine_vs_gemm": -0.009699223190943407,
-  "overhead_useful_vs_gemm": 0.12795848989311165,
+  "mine_ms": 471.123375,
+  "mine_tmacs": 1.1669041339500508,
+  "mine_with_product_ms": 483.06850000000003,
+  "noise_apply_ms": 11.837375000000002,
+  "overhead_incl_noise_vs_gemm": 0.1069625163075687,
+  "overhead_mine_vs_gemm": 0.08048570308227343,
+  "overhead_useful_vs_gemm": 0.22930616464580722,
   "params": {
     "n": 8192,
     "noise": "PermPath",
@@ -35,110 +35,110 @@
   },
   "samples": {
     "gemm_ms": [
-      524.074083,
-      471.19125,
-      510.373875,
-      511.11041599999993,
-      534.340166,
-      477.628209
+      443.287917,
+      444.682792,
+      447.08458299999995,
+      448.660125,
+      449.174833,
+      446.036792
     ],
     "mine_ms": [
-      483.130834,
-      483.951417,
-      483.016,
-      482.420792,
-      488.603583,
-      484.21500000000003
+      464.98287500000004,
+      467.09450000000004,
+      471.452791,
+      470.463792,
+      471.123375,
+      471.219375
     ],
     "mine_with_product_ms": [
-      499.796083,
-      496.249292,
-      498.88175,
-      506.15304199999997,
-      506.30016700000004,
-      518.2725
+      475.05008300000003,
+      474.970708,
+      483.37825000000004,
+      483.06850000000003,
+      480.891208,
+      486.909625
     ],
     "noise_apply_ms": [
-      13.410708,
-      20.942208,
-      16.789917000000003,
-      29.569875,
-      17.955375,
-      23.6285
+      15.385916,
+      11.837375000000002,
+      11.131375,
+      11.881625,
+      11.154333000000001,
+      11.031041
     ],
     "useful_pipeline_ms": [
-      580.069,
-      574.038875,
-      573.235875,
-      573.997917,
-      577.895251,
-      576.511333
+      541.7608339999999,
+      538.015543,
+      539.357625,
+      550.099334,
+      549.603834,
+      551.04325
     ]
   },
-  "slices_per_s": 1083348.4138760152,
+  "slices_per_s": 1112846.5022564419,
   "telescoped": {
     "depth_total": 8768.0,
     "floor_vs_known_product_miner": 1.0339622641509434,
-    "kernel_ms": 552.176875,
-    "pipeline_ms": 605.561791,
-    "prep_ms": 30.516833000000002,
+    "kernel_ms": 533.1743749999999,
+    "pipeline_ms": 551.238583,
+    "prep_ms": 7.174084,
     "product_mismatches_of_256": 0,
-    "pure_pipeline_ms": 506.55895799999996,
+    "pure_pipeline_ms": 482.277708,
     "ratios_best_samples": {
-      "per_depth_vs_pure_mining": 1.1042379007156753,
-      "today_useful_vs_pure": 1.1544570323181538,
-      "vs_known_product_miner": 1.0258201282204513
+      "per_depth_vs_pure_mining": 1.0649773146366315,
+      "today_useful_vs_pure": 1.1233654953535928,
+      "vs_known_product_miner": 1.0422858467241867
     },
     "ratios_kernel_only_median": {
-      "per_depth_vs_pure_mining": 1.0660212236796176,
-      "today_useful_vs_pure": 1.1359712931680497,
-      "vs_known_product_miner": 1.0440623681288994
+      "per_depth_vs_pure_mining": 1.0573627792674969,
+      "today_useful_vs_pure": 1.1216515206871238,
+      "vs_known_product_miner": 1.048117445088897
     },
     "ratios_median": {
-      "per_depth_vs_pure_mining": 1.1169091979110801,
-      "today_useful_vs_pure": 1.1380932542900566,
-      "vs_known_product_miner": 1.0418703532581606
+      "per_depth_vs_pure_mining": 1.0679030376669674,
+      "today_useful_vs_pure": 1.1396003275357691,
+      "vs_known_product_miner": 1.0449791903225867
     },
     "samples": {
       "pure_ms": [
-        496.541542,
-        504.893625,
-        499.80591699999997,
-        511.990667,
-        506.55895799999996,
-        507.8435
+        480.36879100000004,
+        478.931875,
+        482.584166,
+        482.345417,
+        482.277708,
+        482.25041600000003
       ],
       "skip_last_ms": [
-        572.9071650000001,
-        581.6421670000001,
-        573.783958,
-        588.364417,
-        581.225667,
-        572.0811249999999
+        524.00275,
+        525.4915,
+        531.3228330000001,
+        529.889001,
+        527.511541,
+        523.766667
       ],
       "telescoped_ms": [
-        586.8523329999999,
-        637.205874,
-        592.791333,
-        604.565251,
-        605.561791,
-        614.5219159999999
+        545.914584,
+        548.8116669999999,
+        550.9862089999999,
+        551.238583,
+        554.802625,
+        557.140751
       ]
     },
-    "skip_last_pipeline_ms": 581.225667
+    "skip_last_pipeline_ms": 527.511541
   },
   "ticket_bytes": {
-    "max": 33686,
-    "min": 33686
+    "max": 33694,
+    "min": 33694
   },
-  "useful_mine_ms": 549.754917,
-  "useful_pipeline_ms": 576.511333,
+  "useful_mine_ms": 528.4362500000001,
+  "useful_pipeline_ms": 549.603834,
   "useful_product_mismatches_of_256": 0,
   "verify_us": {
-    "mean": 247.45998000000006,
-    "p50": 248.41700000000003,
-    "p90": 264.833,
-    "p99": 272.083,
+    "mean": 198.64172000000005,
+    "p50": 198.125,
+    "p90": 201.792,
+    "p99": 212.20899999999997,
     "samples": 50
   }
 }

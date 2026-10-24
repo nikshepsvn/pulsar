@@ -72,10 +72,10 @@
       "analytic_honest_reach_quorum": 0.8631280532319162,
       "attacker_gravity_share": 0.15,
       "attacker_share_of_orbit1_committee": 0.15,
-      "checkpoints_observed": 108,
-      "dark_final_real_fraction": 0.8888888888888888,
+      "checkpoints_observed": 104,
+      "dark_final_real_fraction": 0.9230769230769231,
       "fake_block_certified": 0,
-      "honest_seats_mean": 21.357142857142858,
+      "honest_seats_mean": 22.692307692307693,
       "honest_seats_per_checkpoint": [
         22,
         29,
@@ -89,8 +89,7 @@
         21,
         19,
         26,
-        16,
-        4
+        16
       ],
       "lambda": 24.0,
       "quorum_seats": 16
