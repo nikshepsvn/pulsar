@@ -160,6 +160,10 @@ fn summarize(metrics: &[Metrics], light: serde_json::Value) -> serde_json::Value
         }
     }
     let heights: Vec<u64> = metrics.iter().map(|m| m.blocks.last().map(|b| b.height).unwrap_or(0)).collect();
+    // Share of one core each node's state machine and miner thread kept busy.
+    let share = |us: u64, m: &Metrics| (us as f64 / 1000.0 / m.run_ms.max(1) as f64 * 1000.0).round() / 1000.0;
+    let handler_core: Vec<f64> = metrics.iter().map(|m| share(m.handler_us, m)).collect();
+    let mining_core: Vec<f64> = metrics.iter().map(|m| share(m.mining_us, m)).collect();
     let events: Vec<&String> = metrics.first().map(|m| m.ledger_events.iter().collect()).unwrap_or_default();
     let count = |p: &str| events.iter().filter(|e| e.starts_with(p)).count();
     json!({
@@ -177,6 +181,8 @@ fn summarize(metrics: &[Metrics], light: serde_json::Value) -> serde_json::Value
         "jobs_settled": count("JobSettled"),
         "slashes": count("Slashed"),
         "nullified_views": metrics.iter().map(|m| m.nullified_views).sum::<usize>(),
+        "state_machine_core_share": handler_core,
+        "miner_core_share": mining_core,
         "light_client": light,
     })
 }

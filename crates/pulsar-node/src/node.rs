@@ -72,6 +72,14 @@ pub struct Metrics {
     pub ledger_events: Vec<String>,
     pub evidence_sent: usize,
     pub nullified_views: usize,
+    /// Devnet only: wall time spent inside the state machine, the miner thread's busy
+    /// time, and the run length, so CPU per node can be compared across changes.
+    #[serde(default)]
+    pub handler_us: u64,
+    #[serde(default)]
+    pub mining_us: u64,
+    #[serde(default)]
+    pub run_ms: u64,
 }
 
 #[derive(Default)]

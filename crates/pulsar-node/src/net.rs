@@ -13,8 +13,9 @@ use pulsar_core::ticket::MinerJob;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -205,7 +206,7 @@ fn spawn_light_server(port: u16, snap: Arc<Mutex<LightSnapshot>>) {
 }
 
 /// Real mining on a background OS thread: random inputs, every slice scored on the CPU.
-fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64) {
+fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64, busy_us: Arc<AtomicU64>) {
     if jobs_per_s <= 0.0 {
         return;
     }
@@ -230,6 +231,7 @@ fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<
                 }
             }
             let spent = now_ms() - t0;
+            busy_us.fetch_add(spent * 1000, Ordering::Relaxed);
             let period = (1000.0 / jobs_per_s) as u64;
             std::thread::sleep(Duration::from_millis(period.saturating_sub(spent).max(5)));
         }
@@ -271,7 +273,10 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
     let stop_at = opts.start_at_ms + opts.duration_ms;
     let mut node = Node::new(opts.id, &genesis, crate::node::Behavior::Honest);
     let mining_ctx = Arc::new(Mutex::new(None));
-    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at);
+    let mining_us = Arc::new(AtomicU64::new(0));
+    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at, mining_us.clone());
+    let mut handler_us = 0u64;
+    let run_start = now_ms();
 
     let send_outs = |outs: Vec<Out>, inbox_tx: &mpsc::UnboundedSender<Input>| {
         for o in outs {
@@ -314,11 +319,13 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
         tokio::select! {
             Some(input) = inbox.recv() => {
                 let now = now_ms();
+                let t0 = Instant::now();
                 let outs = match input {
                     Input::Net(m) => node.on_message(now, m),
                     Input::Timer(k) => node.on_timer(now, k),
                     Input::LocalTx(tx) => node.submit_tx(now, tx),
                 };
+                handler_us += t0.elapsed().as_micros() as u64;
                 send_outs(outs, &inbox_tx);
             }
             _ = tick => {}
@@ -344,7 +351,11 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
         }
     }
     refresh_snapshot(&node, &snap);
-    node.metrics.clone()
+    let mut metrics = node.metrics.clone();
+    metrics.handler_us = handler_us;
+    metrics.mining_us = mining_us.load(Ordering::Relaxed);
+    metrics.run_ms = now_ms() - run_start;
+    metrics
 }
 
 fn job_post(genesis: &Genesis, account: u32, nonce: u64) -> Tx {
