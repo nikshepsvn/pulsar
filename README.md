@@ -37,4 +37,5 @@ python3 site/build.py --whitepaper <url> --blueprint <url>   # site/dist/ (needs
 The landing page verifies a real design-size job ticket (the kind that carries its inputs) in
 the browser. `site/src/verify.js` is a line-for-line port of the Rust verifier for that kind;
 `dump_ticket` prints every intermediate value so the two can be cross-checked. Mined tickets on
-beacon inputs (156 bytes) and correction tickets (89 bytes) are verified in Rust only.
+beacon inputs (156 bytes) and routed jobs' correction tickets (153 bytes) are verified in Rust
+only.

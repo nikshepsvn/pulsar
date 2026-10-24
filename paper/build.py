@@ -145,7 +145,8 @@ def m0_gpu_rows() -> tuple[str, dict]:
         f"<b>Table 2.</b> Metal miner on the M3 GPU. Configurations are interleaved and rotated between iterations, and each figure is a ratio "
         f"of minimum times, the run least disturbed by other work sharing the GPU. The useful product's noise correction runs inside the mining "
         f"kernel. Overheads are relative to a plain float32 GEMM with the same tiling. The last column counts GPU/CPU score mismatches (of 64) "
-        f"and wrong A·B entries (of 256). n = 16384 is omitted: our reproduction ran it while other work shared the GPU. {lab('m')}",
+        f"and wrong A·B entries (of 256). n = 16384 is omitted: it ran at 0.73 TMAC/s against 1.23 for the sizes shown, which we attribute to "
+        f"thermal throttling of this fanless machine after a minute of full load. {lab('m')}",
         ["n", "Plain GEMM", "TMAC/s", "Tickets only", "+ noisy product", "Useful A·B", "Slices/s", "Verify p50", "Mismatches"],
         rows, {1, 2, 3, 4, 5, 6, 7, 8})
     return t, {"overhead_min": f"{min(over):.1f}", "overhead_max": f"{max(over):.1f}",
@@ -248,9 +249,10 @@ def telescoped_values() -> tuple[dict, str]:
         })
         rows.append([f"{n:,}", f'{d["min_of_samples"]["gemm_ms"]:.1f}', "+" + vals[f"tele.today{n}"] + "%", "+" + vals[f"tele.gap{n}"] + "%",
                      "+" + vals[f"tele.floor{n}"] + "%", "+" + vals[f"tele.bound{n}"] + "%"])
-    t = table(f"<b>Table 2b.</b> The usefulness gap per ticket on the M3 GPU (s = 288, medians of interleaved runs, product exact). "
-              f"The last column compares cost per unit of ticketed depth with pure mining, kernel only. {lab('m')}",
-              ["n", "Best GEMM (ms)", "Today: useful vs pure", "T: useful vs known-product miner", "Proven floor", "T, bound inputs"],
+    t = table(f"<b>Table 2b.</b> The usefulness gap per ticket on the M3 GPU (s = 288, four int8 limb layers, medians of interleaved "
+              f"runs, product exact). The floor is Theorem B's, in multiply-adds. The last column compares cost per unit of ticketed "
+              f"depth with pure mining, kernel only. {lab('m')}",
+              ["n", "Best GEMM (ms)", "Today: useful vs pure", "T: useful vs known-product miner", "Floor (MACs)", "T, bound inputs"],
               rows, {1, 2, 3, 4, 5})
     return vals, t
 
@@ -302,8 +304,11 @@ STUBS = [
     ("Light client: committee digests, handoffs, finality, inclusion, historical ticket sampling", "real"),
     ("Seal zero-knowledge proof", "<b>stub</b>: a trusted attester checks the witness and signs; its key is shared in the devnet"),
     ("Verified matrix jobs: row commitment, VRF challenge, Freivalds sketch, audit rows, fraud proofs, bond", "real; users read the product from the server (delivery is not modelled)"),
-    ("Construction T: beacon-bound fallback inputs the verifier regenerates, correction-layer tickets", "real; a job's correction is computed but not ticketed"),
+    ("Routed jobs mined like any work; the product committed comes from the mining pass", "real (GPU in devnets, CPU in simulation)"),
+    ("Construction T: four int8 limb layers, ticketed for routed jobs only", "real"),
+    ("Fallback mining on beacon-derived inputs the verifier regenerates", "real"),
     ("Input provenance (inputs are real activations)", "<b>stub</b>: inputs are public, regenerated from a seed"),
+    ("Job inputs available to verifiers of correction tickets", "<b>stub</b>: regenerated from the job's seed; a deployment needs data availability"),
     ("Threshold beacon, DKG, SNARK-compressed handoffs", "not implemented"),
     ("Delegation, validator caps, inactivity leak, persistence, state sync, contracts", "not implemented"),
     ("Jury vote transport", "direct broadcast; no relays or mixnet"),
@@ -363,15 +368,16 @@ def consensus_section() -> tuple[str, list[dict]]:
 def verify_section() -> tuple[dict[str, str], str]:
     """Table 2a and the ticket figures the text quotes, from bench_verify.json (one CPU core)."""
     cases = load("bench_verify.json")["cases"]
-    names = {"committed": "job (inputs opened)", "fallback": "mined (inputs regenerated)", "correction": "correction layer"}
+    names = {"committed": "job (inputs opened)", "fallback": "mined (inputs regenerated)", "correction": "job's correction layer"}
     rows = [
         [c["params"], f'{c["n"]:,}', names[c["kind"]], f'{c["ticket_bytes"]:,}', f'{c["verify_us"]["p50"]:.0f}', f'{c["verify_us"]["p99"]:.0f}']
         for c in cases
     ]
     t = table(
         f"<b>Table 2a.</b> Ticket verification on one M3 core ({cases[0]['samples']:,} tickets per row, t = {cases[0]['t']}, "
-        f"r = {cases[0]['r']}, s = {cases[0]['s']}). Correction tickets regenerate whole rows of length n, so they cost more "
-        f"as n grows; they are 2s/(n + 2s) of a job's multiply-adds.",
+        f"r = {cases[0]['r']}, s = {cases[0]['s']}). A correction ticket is checked against the job's inputs, which validators "
+        f"hold while the job is live; it recomputes whole rows of length n, so it costs more as n grows. Correction is "
+        f"4s/(n + 4s) of a job's ticketed multiply-adds.",
         ["Size", "n", "Ticket", "Bytes", "p50 µs", "p99 µs"],
         rows,
         numeric={1, 3, 4, 5},
@@ -391,6 +397,7 @@ def main() -> None:
     attacks4 = load("m0_attacks_n4096.json")["attacks"]
     final = next(a for a in attacks4 if a.get("layout", "").startswith("PermPath"))
     verify_vals, verify_table = verify_section()
+    kinds = load("devnet_n7_regions/summary.json")["tickets_by_kind"]
     c, u, x = rental_optimum()
     s_day = 320_000 * 0.20 * 24
     tests = (RES / "tests.txt").read_text().strip() if (RES / "tests.txt").exists() else "the test suite"
@@ -420,6 +427,7 @@ def main() -> None:
         **liveness_values(),
         **tele_vals,
         **verify_vals,
+        **{f"dev.{k}": f"{v:,}" for k, v in kinds.items()},
         "table:handoff": handoff_table(),
         **handoff_values(),
         "table:stubs": stub_table(),
