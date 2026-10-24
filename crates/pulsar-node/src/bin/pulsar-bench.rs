@@ -4,6 +4,7 @@
 //!   pulsar-bench sim      --out FILE   simulated finality across latency models and sizes
 
 use pulsar_core::matrix::sample_matrix;
+use pulsar_core::telescoped::{telescope, verify_corr};
 use pulsar_core::ticket::{verify, MinerJob};
 use pulsar_core::{NoiseKind, SliceParams};
 use pulsar_node::light::{build_handoff, LightClient};
@@ -24,35 +25,48 @@ fn pct(v: &mut [f64], q: f64) -> f64 {
     v[((v.len() - 1) as f64 * q).round() as usize]
 }
 
-fn bench_verify() -> Value {
-    let cases = [
-        ("devnet", SliceParams { n: 512, t: 64, r: 256, s: 257, noise: NoiseKind::PermPath }),
-        ("design", SliceParams::default_design()),
-    ];
-    let samples = arg("--samples", 1000usize);
-    let rows: Vec<Value> = cases
+/// Median-friendly timing of `check` over every ticket, after warming caches on the first 20.
+fn time_checks<T>(tickets: &[T], check: impl Fn(&T)) -> Value {
+    tickets.iter().take(20).for_each(&check);
+    let mut us: Vec<f64> = tickets
         .iter()
-        .map(|(name, p)| {
-            let job = MinerJob::new(*p, [1; 32], [2; 32], sample_matrix(p.n, 31), sample_matrix(p.n, 32));
-            let nb = p.row_blocks();
-            let tickets: Vec<_> = (0..samples).map(|k| job.ticket(((k * 7) % nb) as u32, ((k * 13 + 3) % nb) as u32, (k % p.chunks()) as u32)).collect();
-            for t in tickets.iter().take(20) {
-                verify(t, p, u64::MAX).unwrap(); // warm caches
-            }
-            let mut us: Vec<f64> = tickets
-                .iter()
-                .map(|t| {
-                    let t0 = Instant::now();
-                    verify(std::hint::black_box(t), p, u64::MAX).unwrap();
-                    t0.elapsed().as_secs_f64() * 1e6
-                })
-                .collect();
-            let bytes = tickets[0].to_bytes().len();
-            let mean = us.iter().sum::<f64>() / us.len() as f64;
-            json!({ "params": name, "n": p.n, "t": p.t, "r": p.r, "s": p.s, "samples": samples, "ticket_bytes": bytes,
-                    "verify_us": { "mean": mean, "p50": pct(&mut us, 0.5), "p90": pct(&mut us, 0.9), "p99": pct(&mut us, 0.99) } })
+        .map(|t| {
+            let t0 = Instant::now();
+            check(std::hint::black_box(t));
+            t0.elapsed().as_secs_f64() * 1e6
         })
         .collect();
+    let mean = us.iter().sum::<f64>() / us.len() as f64;
+    json!({ "mean": mean, "p50": pct(&mut us, 0.5), "p90": pct(&mut us, 0.9), "p99": pct(&mut us, 0.99) })
+}
+
+/// Every kind of ticket a validator checks: a job's (committed inputs, opened with Merkle
+/// paths), fallback mining's (inputs regenerated from beacon, miner and nonce) and
+/// Construction T's correction layers (fallback only). s = 288 is T's depth (a multiple of 32
+/// for the GPU), as the devnet runs.
+fn bench_verify() -> Value {
+    let cases = [
+        ("devnet", ChainParams::devnet().slice),
+        ("design", SliceParams { n: 4096, t: 64, r: 256, s: 288, noise: NoiseKind::PermPath }),
+    ];
+    let samples = arg("--samples", 1000usize);
+    let mut rows = Vec::new();
+    for (name, p) in cases {
+        let nb = p.row_blocks();
+        let pick = |k: usize| (((k * 7) % nb) as u32, ((k * 13 + 3) % nb) as u32, (k % p.chunks()) as u32);
+        let row = |kind: &str, bytes: usize, verify_us: Value| {
+            json!({ "params": name, "kind": kind, "n": p.n, "t": p.t, "r": p.r, "s": p.s, "samples": samples, "ticket_bytes": bytes, "verify_us": verify_us })
+        };
+        let job = MinerJob::new(p, [1; 32], [2; 32], sample_matrix(p.n, 31), sample_matrix(p.n, 32));
+        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, l) = pick(k); job.ticket(i, j, l) }).collect();
+        rows.push(row("committed", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify(t, &p, u64::MAX).unwrap(); })));
+        let fb = MinerJob::fallback(p, [1; 32], [2; 32], 1);
+        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, l) = pick(k); fb.ticket(i, j, l) }).collect();
+        rows.push(row("fallback", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify(t, &p, u64::MAX).unwrap(); })));
+        let tel = telescope(&fb);
+        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, _) = pick(k); fb.corr_ticket(&tel, i, j, (k % 2) as u8) }).collect();
+        rows.push(row("correction", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify_corr(t, &p, u64::MAX).unwrap(); })));
+    }
     json!({ "bench": "ticket verification, one CPU core", "cases": rows })
 }
 
