@@ -33,6 +33,7 @@ use crate::types::*;
 use crate::freivalds;
 use pulsar_core::matrix::sample_matrix;
 use pulsar_core::merkle::{leaf_hash, verify_path_exact, MerkleTree};
+use pulsar_core::matrix::commit_b;
 use pulsar_core::telescoped::{verify_corr, CorrTicket};
 use pulsar_core::ticket::{fallback_ids, verify, Ticket};
 use pulsar_crypto::bls::{self, PkBytes};
@@ -750,6 +751,13 @@ impl Ledger {
         let id = job_id(poster, nonce, input_root);
         self.accounts[poster as usize].balance -= fee;
         self.accounts[poster as usize].nonce += 1;
+        // The input must be the one its root commits to, or no server could serve the job and
+        // a poster could get honest servers benched from routing for its lapse. Checking costs
+        // one commitment, so a signed mismatch burns the fee instead of being free to send.
+        if *input_root != commit_b(&sample_matrix(self.params.slice.n, input_seed), &self.params.slice).root() {
+            self.burned += fee;
+            return Ok(vec![LedgerEvent::TxRejected { reason: "job input doesn't match its root: fee burned".into() }]);
+        }
         self.jobs.insert(
             id,
             Job {

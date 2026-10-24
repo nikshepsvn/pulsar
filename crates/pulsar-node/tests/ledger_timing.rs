@@ -1,6 +1,12 @@
 use pulsar_node::ledger::{Grant, JobStatus, Ledger, LedgerEvent};
 use pulsar_node::params::{devnet_genesis, identity, model_root, user_key, ChainParams, Genesis};
 use pulsar_node::types::*;
+use pulsar_core::matrix::{commit_b, sample_matrix};
+
+/// The root a job's input must carry: its commitment to the input the seed expands.
+fn input_root_of(g: &Genesis, input_seed: u64) -> Hash {
+    commit_b(&sample_matrix(g.params.slice.n, input_seed), &g.params.slice).root()
+}
 
 fn genesis() -> Genesis {
     devnet_genesis(ChainParams::devnet(), 4, 2, |_| 10_000)
@@ -43,7 +49,7 @@ fn routing_waits_for_later_vrfs_and_refunds_count_blocks_not_time() {
     let mut l = Ledger::genesis(&g);
     let cpv = g.params.checkpoint_views;
     let poster = 4u32; // first user account after the four validators
-    let input_root = [9u8; 32];
+    let input_root = input_root_of(&g, 1);
     let sig = user_key(poster).sign(&job_post_message(poster, 0, 0, 1_000, &input_root, 1));
     apply(&g, &mut l, 1, vec![Tx::JobPost { poster, nonce: 0, model: 0, fee: 1_000, input_root, input_seed: 1, sig }]);
     let job = job_id(poster, 0, &input_root);
@@ -167,10 +173,11 @@ fn declare(validator: u16, seq: u64, models: Vec<u32>) -> Tx {
     Tx::ServeModels { validator, seq, models, sig }
 }
 
-fn post(poster: AccountId, nonce: u64, model: u32) -> (Tx, Hash) {
-    let input_root = [nonce as u8 + 1; 32];
-    let sig = user_key(poster).sign(&job_post_message(poster, nonce, model, 1_000, &input_root, 1));
-    (Tx::JobPost { poster, nonce, model, fee: 1_000, input_root, input_seed: 1, sig }, job_id(poster, nonce, &input_root))
+fn post(g: &Genesis, poster: AccountId, nonce: u64, model: u32) -> (Tx, Hash) {
+    let input_seed = nonce + 1;
+    let input_root = input_root_of(g, input_seed);
+    let sig = user_key(poster).sign(&job_post_message(poster, nonce, model, 1_000, &input_root, input_seed));
+    (Tx::JobPost { poster, nonce, model, fee: 1_000, input_root, input_seed, sig }, job_id(poster, nonce, &input_root))
 }
 
 /// Finalize empty blocks from `view` until `stop` returns true for an event (at most `max`).
@@ -189,8 +196,8 @@ fn a_job_goes_only_to_a_server_that_serves_its_model() {
     let g = two_models();
     let mut l = Ledger::genesis(&g);
     apply(&g, &mut l, 1, vec![declare(0, 1, vec![0]), declare(1, 1, vec![0]), declare(2, 1, vec![0]), declare(3, 1, vec![1])]);
-    let (post1, job1) = post(4, 0, 1);
-    let (post0, job0) = post(4, 1, 0);
+    let (post1, job1) = post(&g, 4, 0, 1);
+    let (post0, job0) = post(&g, 4, 1, 0);
     apply(&g, &mut l, 2, vec![post1, post0]);
     let mut view = 2;
     assert!(run_until(&g, &mut l, &mut view, 100, |e| matches!(e, LedgerEvent::JobRouted { .. })));
@@ -208,7 +215,7 @@ fn a_job_nobody_serves_is_refunded_and_a_lapsing_server_is_benched() {
     let mut l = Ledger::genesis(&g);
     apply(&g, &mut l, 1, vec![declare(0, 1, vec![0]), declare(1, 1, vec![0]), declare(2, 1, vec![0]), declare(3, 1, vec![1])]);
     // Validator 3 is routed a model-1 job and never commits: refunded, and 3 sits out.
-    let (tx, job) = post(4, 0, 1);
+    let (tx, job) = post(&g, 4, 0, 1);
     apply(&g, &mut l, 2, vec![tx]);
     let mut view = 2;
     assert!(run_until(&g, &mut l, &mut view, 100, |e| matches!(e, LedgerEvent::JobRouted { .. })));
@@ -217,11 +224,26 @@ fn a_job_nobody_serves_is_refunded_and_a_lapsing_server_is_benched() {
     assert!(l.validators[3].routing_bench_until > l.next_beat);
     // With its only server benched, the next model-1 job finds nobody and is refunded.
     let balance = l.accounts[4].balance;
-    let (tx, job) = post(4, 1, 1);
+    let (tx, job) = post(&g, 4, 1, 1);
     view += 1;
     apply(&g, &mut l, view, vec![tx]);
     let routed = run_until(&g, &mut l, &mut view, g.params.job_timeout_blocks + 40, |e| matches!(e, LedgerEvent::JobRouted { .. }));
     assert!(!routed, "a benched server is not routed jobs");
     assert_eq!(l.jobs[&job].status, JobStatus::Refunded);
     assert_eq!(l.accounts[4].balance, balance);
+}
+
+#[test]
+fn a_job_whose_input_does_not_match_its_root_burns_the_fee() {
+    // Otherwise a poster could have honest servers benched for a job nobody can serve.
+    let g = genesis();
+    let mut l = Ledger::genesis(&g);
+    let (poster, bogus) = (4, [7u8; 32]);
+    let sig = user_key(poster).sign(&job_post_message(poster, 0, 0, 1_000, &bogus, 1));
+    let (balance, burned) = (l.accounts[poster as usize].balance, l.burned);
+    let events = apply(&g, &mut l, 1, vec![Tx::JobPost { poster, nonce: 0, model: 0, fee: 1_000, input_root: bogus, input_seed: 1, sig }]);
+    assert!(events.iter().any(|e| matches!(e, LedgerEvent::TxRejected { reason } if reason.contains("fee burned"))));
+    assert!(l.jobs.is_empty());
+    assert_eq!(l.accounts[poster as usize].balance, balance - 1_000);
+    assert_eq!(l.burned, burned + 1_000);
 }

@@ -1037,7 +1037,7 @@ impl Node {
         let beacon = self.ledger.beacon(self.ledger.known_orbit).unwrap_or([0; 32]);
         let mj = MinerJob::new(p, beacon, self.ident.miner_id, a, b);
         if mj.root_b != job.input_root {
-            return; // input doesn't match its commitment: can't serve, the fee will refund
+            return; // can't happen: the ledger checks the input against its root at posting
         }
         let ticket = mj.ticket(0, 0, 0).to_bytes();
         // The useful product itself, committed by rows before any challenge exists.
