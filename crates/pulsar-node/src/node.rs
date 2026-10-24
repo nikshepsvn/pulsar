@@ -88,6 +88,32 @@ pub struct Metrics {
     pub mining_us: u64,
     #[serde(default)]
     pub run_ms: u64,
+    /// Accepted tickets in this node's ledger by kind: fallback mining, a routed job's main
+    /// chunks, and a routed job's correction layers.
+    #[serde(default)]
+    pub tickets_by_kind: TicketKinds,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct TicketKinds {
+    pub fallback: usize,
+    pub job_main: usize,
+    pub job_correction: usize,
+}
+
+impl Node {
+    /// Count the accepted tickets in this node's ledger by kind.
+    pub fn ticket_kinds(&self) -> TicketKinds {
+        let p = self.params.slice;
+        self.ledger.ticket_bytes.values().fold(TicketKinds::default(), |mut k, b| {
+            match pulsar_core::ticket::Ticket::from_bytes(b, &p) {
+                Some(t) if t.nonce > 0 => k.fallback += 1,
+                Some(_) => k.job_main += 1,
+                None => k.job_correction += 1,
+            }
+            k
+        })
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +174,9 @@ pub struct Node {
     handoff_votes: HashMap<u64, BTreeMap<ValidatorId, [u8; 96]>>,
     pub handoff_certs: BTreeMap<u64, HandoffCert>,
     served_jobs: HashSet<Hash>,
+    /// Jobs routed here and waiting for the miner, which mines their multiply and hands back
+    /// the product (see `job_mined`).
+    jobs_to_mine: VecDeque<JobWork>,
     /// Products of jobs this node served, kept until they settle (its user would hold them).
     job_outputs: HashMap<Hash, (Vec<i32>, pulsar_core::merkle::MerkleTree)>,
     pub metrics: Metrics,
@@ -158,11 +187,11 @@ pub struct Node {
     failed_in_row: u32,
 }
 
-/// Winning tickets of one mined job: main chunks from `main` ([i][j][l] scores) and, when
-/// given, every correction layer ([i][j][layer] scores) of Construction T, whose target scales
-/// with their depth. The correction layers are rebuilt only if one of their slices won, and
-/// only fallback jobs have them ticketed: a verifier can't regenerate a job's inputs.
-pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64], corr: Option<&[u64]>) -> Vec<Tx> {
+/// Winning tickets of one mined job: main chunks from `main` ([i][j][l] scores) and, for a
+/// routed job, every correction layer of Construction T (`corr`: [i][j][layer] scores and the
+/// job's input seed), whose target scales with their depth. The correction layers are rebuilt
+/// only if one of their slices won.
+pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64], corr: Option<(&[u64], u64)>) -> Vec<Tx> {
     let p = job.params;
     let (nb, nc) = (p.row_blocks(), p.chunks());
     let mut out: Vec<Tx> = main
@@ -172,17 +201,56 @@ pub fn mined_tickets(job: &MinerJob, id: ValidatorId, target: u64, main: &[u64],
         .map(|(k, _)| Tx::Ticket { miner: id, bytes: job.ticket((k / (nb * nc)) as u32, ((k / nc) % nb) as u32, (k % nc) as u32).to_bytes() })
         .collect();
     let corr_target = pulsar_core::telescoped::layer_target(target, &p);
-    let corr = corr.filter(|_| job.nonce != 0);
-    let winners: Vec<usize> = corr.unwrap_or(&[]).iter().enumerate().filter(|(_, s)| **s < corr_target).map(|(k, _)| k).collect();
+    let Some((scores, input_seed)) = corr.filter(|_| job.nonce == 0) else { return out };
+    let winners: Vec<usize> = scores.iter().enumerate().filter(|(_, s)| **s < corr_target).map(|(k, _)| k).collect();
     if !winners.is_empty() {
         let tel = pulsar_core::telescoped::telescope(job);
+        let nl = pulsar_core::telescoped::LAYERS as usize;
         for k in winners {
-            let nl = pulsar_core::telescoped::LAYERS as usize;
-            let t = job.corr_ticket(&tel, (k / (nb * nl)) as u32, ((k / nl) % nb) as u32, (k % nl) as u8);
+            let t = job.corr_ticket(&tel, (k / (nb * nl)) as u32, ((k / nl) % nb) as u32, (k % nl) as u8, input_seed);
             out.push(Tx::CorrTicket { miner: id, bytes: t.to_bytes() });
         }
     }
     out
+}
+
+/// CPU scores of the main slices only: fallback mining, whose correction earns nothing.
+pub fn cpu_main_scores(job: &MinerJob) -> Vec<u64> {
+    let (ap, bp) = job.noisy_inputs();
+    pulsar_core::mine_cpu::all_scores(&ap, &bp, &job.seed, &job.params)
+}
+
+/// A routed job this node has yet to mine: what a miner needs to rebuild the job's inputs and
+/// the beacon and target its tickets use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobWork {
+    pub id: Hash,
+    pub model: u32,
+    pub input_seed: u64,
+    pub beacon: Hash,
+    pub target: u64,
+}
+
+/// What mining a routed job hands back to its node: the useful product from the mining pass,
+/// the job-bound ticket for the commitment, and the winning tickets.
+pub struct MinedJob {
+    pub id: Hash,
+    pub product: Vec<i32>,
+    pub commit_ticket: Vec<u8>,
+    pub tickets: Vec<Tx>,
+}
+
+/// Mine a routed job on the CPU: every main slice and correction layer scored, the useful
+/// product computed exactly. The GPU path in `net` does the same in one telescoped pass.
+pub fn mine_job_cpu(work: &JobWork, params: &pulsar_core::SliceParams, id: ValidatorId, miner: Hash) -> MinedJob {
+    let job = MinerJob::new(*params, work.beacon, miner, model_weights(work.model, params), sample_matrix(params.n, work.input_seed));
+    let (main, corr) = cpu_scores(&job);
+    MinedJob {
+        id: work.id,
+        product: freivalds::product(&job.a, &job.b, params.n),
+        commit_ticket: job.ticket(0, 0, 0).to_bytes(),
+        tickets: mined_tickets(&job, id, work.target, &main, Some((&corr, work.input_seed))),
+    }
 }
 
 /// CPU scores of one job: every main slice, and every correction layer of every block.
@@ -248,6 +316,7 @@ impl Node {
             handoff_votes: HashMap::new(),
             handoff_certs: BTreeMap::new(),
             served_jobs: HashSet::new(),
+            jobs_to_mine: VecDeque::new(),
             job_outputs: HashMap::new(),
             metrics: Metrics::default(),
             now_ms: 0,
@@ -855,7 +924,7 @@ impl Node {
                     self.draw_seats_for(next);
                     self.submit_seals(next, out);
                 }
-                LedgerEvent::JobRouted { job, server, .. } if *server == self.id => self.serve_job(*job, out),
+                LedgerEvent::JobRouted { job, server, .. } if *server == self.id => self.serve_job(*job),
                 LedgerEvent::JobChallenged { job, server } if *server == self.id => self.open_job(*job, out),
                 LedgerEvent::JobSettled { job, .. } | LedgerEvent::JobFraud { job, .. } | LedgerEvent::JobForfeited { job, .. } => {
                     self.job_outputs.remove(job);
@@ -1024,7 +1093,9 @@ impl Node {
         }
     }
 
-    fn serve_job(&mut self, job_id: Hash, out: &mut Vec<Out>) {
+    /// A job routed here is mined like any work: its multiply earns tickets, and the product
+    /// from that same pass is what the server commits to.
+    fn serve_job(&mut self, job_id: Hash) {
         if !self.served_jobs.insert(job_id) {
             return;
         }
@@ -1032,27 +1103,45 @@ impl Node {
         if job.status != JobStatus::Routed(self.id) {
             return;
         }
-        let p = self.params.slice;
-        let b = sample_matrix(p.n, job.input_seed);
-        let a = model_weights(job.model, &p);
-        let beacon = self.ledger.beacon(self.ledger.known_orbit).unwrap_or([0; 32]);
-        let mj = MinerJob::new(p, beacon, self.ident.miner_id, a, b);
-        if mj.root_b != job.input_root {
-            return; // can't happen: the ledger checks the input against its root at posting
+        let Some((_, beacon, target, _)) = self.mining_context() else { return };
+        self.jobs_to_mine.push_back(JobWork { id: job_id, model: job.model, input_seed: job.input_seed, beacon, target });
+    }
+
+    /// The next routed job to mine, dropping any that are no longer waiting for this server.
+    pub fn job_work(&mut self) -> Option<JobWork> {
+        while let Some(w) = self.jobs_to_mine.front() {
+            if self.ledger.jobs.get(&w.id).is_some_and(|j| j.status == JobStatus::Routed(self.id)) {
+                return Some(w.clone());
+            }
+            self.jobs_to_mine.pop_front();
         }
-        let ticket = mj.ticket(0, 0, 0).to_bytes();
-        // The useful product itself, committed by rows before any challenge exists.
-        let mut c = freivalds::product(&mj.a, &mj.b, p.n);
+        None
+    }
+
+    /// The miner finished a routed job: commit to its product by rows before any challenge
+    /// exists, and submit the tickets the job's multiply won.
+    pub fn job_mined(&mut self, now: u64, mined: MinedJob) -> Vec<Out> {
+        self.now_ms = now;
+        self.jobs_to_mine.retain(|w| w.id != mined.id);
+        let Some(job) = self.ledger.jobs.get(&mined.id) else { return vec![] };
+        if job.status != JobStatus::Routed(self.id) || self.job_outputs.contains_key(&mined.id) {
+            return vec![];
+        }
+        let n = self.params.slice.n;
+        let mut c = mined.product;
         if self.behavior == Behavior::WrongResult {
-            c[p.n + 1] = c[p.n + 1].wrapping_add(1); // one wrong entry, in row 1
+            c[n + 1] = c[n + 1].wrapping_add(1); // one wrong entry, in row 1
         }
-        let tree = freivalds::commit_rows(&c, p.n);
+        let tree = freivalds::commit_rows(&c, n);
         let c_root = tree.root();
-        self.job_outputs.insert(job_id, (c, tree));
-        let sig = self.ident.key.sign(&job_commit_message(&job_id, self.id, &c_root));
-        let tx = Tx::JobCommit { job: job_id, server: self.id, c_root, ticket, sig };
-        self.add_tx(tx.clone());
-        out.push(Out::Broadcast(Msg::Tx(tx)));
+        self.job_outputs.insert(mined.id, (c, tree));
+        let sig = self.ident.key.sign(&job_commit_message(&mined.id, self.id, &c_root));
+        let commit = Tx::JobCommit { job: mined.id, server: self.id, c_root, ticket: mined.commit_ticket, sig };
+        let mut out = Vec::new();
+        for tx in std::iter::once(commit).chain(mined.tickets) {
+            out.extend(self.submit_tx(now, tx));
+        }
+        out
     }
 
     /// Answer a Freivalds challenge: the sketch z = B·r and y = A·z, and the audit rows.

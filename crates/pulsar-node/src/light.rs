@@ -10,8 +10,9 @@
 //!   history needs real GPU work, not just old committee keys.
 
 use crate::ledger::{ticket_root, Ledger};
-use crate::params::{ChainParams, Genesis};
+use crate::params::{model_weights, ChainParams, Genesis};
 use crate::types::*;
+use pulsar_core::matrix::{commit_b, sample_matrix};
 use pulsar_core::merkle::{leaf_hash, verify_path_exact, MerkleTree};
 use pulsar_core::telescoped::{verify_corr, CorrTicket};
 use pulsar_core::ticket::{verify, Ticket};
@@ -32,6 +33,8 @@ pub struct LightClient {
     /// Keys with a proof of possession (genesis keys in this MVP). Skipping checks claimed
     /// committee lists against it, which is what keeps aggregate checks safe from rogue keys.
     pub registry: HashSet<PkBytes>,
+    /// Whitelisted model roots from genesis: a job's correction ticket names its model by root.
+    pub models: Vec<Hash>,
     pub bytes: u64,
 }
 
@@ -73,6 +76,7 @@ impl LightClient {
             lists: BTreeMap::from([(1, members)]),
             ticket_roots: Vec::new(),
             registry: g.validators.iter().map(|v| v.pk).collect(),
+            models: g.models.clone(),
             bytes: 0,
         }
     }
@@ -160,9 +164,18 @@ impl LightClient {
         let Some(id) = ticket_id(bytes, p) else { return false };
         let valid = match Ticket::from_bytes(bytes, p) {
             Some(t) => verify(&t, p, u64::MAX).is_ok(),
-            None => CorrTicket::from_bytes(bytes).is_some_and(|t| verify_corr(&t, p, u64::MAX).is_ok()),
+            None => CorrTicket::from_bytes(bytes).is_some_and(|t| self.verify_job_corr(&t)),
         };
         verify_path_exact(root, &leaf_hash(&id), index, path, count) && valid
+    }
+
+    /// A job's correction ticket: its model must be whitelisted, and the input its seed
+    /// regenerates must match its input root (the MVP's stand-in for fetching the input).
+    fn verify_job_corr(&self, t: &CorrTicket) -> bool {
+        let p = &self.params.slice;
+        let Some(model) = self.models.iter().position(|m| *m == t.root_a) else { return false };
+        let b = sample_matrix(p.n, t.input_seed);
+        commit_b(&b, p).root() == t.root_b && verify_corr(t, p, u64::MAX, &model_weights(model as u32, p), &b).is_ok()
     }
 }
 

@@ -11,19 +11,20 @@
 //! main chunk, without the wide per-layer accumulator that measured as register pressure
 //! (docs/results/ab_correction_registers.json).
 //!
-//! Inputs are bound before the seed exists (beacon-derived fallback inputs, or a job's
-//! committed inputs), so X_A = A·F_L and Y_B = E_R·B′ are fixed by the seed and Π can come
-//! from it directly: a miner can't pick X_A to cancel the E_L·Π term. Correction tickets
-//! commit to nothing; the verifier regenerates the rows of A and columns of B′ it needs.
+//! Correction tickets exist only for routed jobs: the job's product is the useful output, so
+//! its correction is useful work too, while on beacon-derived fallback inputs it would only be
+//! more tickets, cheaper than main chunks on narrow-multiplier hardware (the limbs are 3-7 bits
+//! wide). A job's inputs are bound before the seed exists, so X_A = A·F_L and Y_B = E_R·B′ are
+//! fixed by it and Π can come from the seed: a miner can't pick X_A to cancel the E_L·Π term.
+//! The verifier takes the job's inputs and recomputes the rows of X₁ or columns of W₂ it needs.
 //!
 //! Tickets for correction layer k use index n/r + k and hash under the second seed.
 
 use crate::hash::{hash_parts, Hash32};
 use crate::noise::{el_row, er_chunk, fl_chunk, fr_col, permutation, ChunkMap, NoiseFactors};
-
 use crate::params::SliceParams;
 use crate::slice::{fold, score, ticket_hash};
-use crate::ticket::{derive_seed, fallback_a_row, fallback_b_col, fallback_ids, fallback_key, MinerJob, VerifyError};
+use crate::ticket::{derive_seed, MinerJob, VerifyError};
 use rayon::prelude::*;
 
 /// The correction layers of one job, all as exact integers.
@@ -119,12 +120,12 @@ pub fn limbs(v: i32) -> (i32, i32) {
 
 fn limb(v: i32, layer: u8) -> i32 {
     let (hi, lo) = limbs(v);
-    if layer % 2 == 0 { hi } else { lo }
+    if layer.is_multiple_of(2) { hi } else { lo }
 }
 
 /// Weight of a layer's product in A·B: 128 for a high limb, 1 for a low one.
 pub fn layer_scale(layer: u8) -> i32 {
-    if layer % 2 == 0 { 128 } else { 1 }
+    if layer.is_multiple_of(2) { 128 } else { 1 }
 }
 
 /// Layer `layer` of output block (i, j), t×t: −limb(X₁)·F_R for layers 0 and 1,
@@ -162,15 +163,16 @@ pub fn layer_target(target: u64, p: &SliceParams) -> u64 {
     (target as u128 * p.s as u128 / p.r as u128).min(u64::MAX as u128) as u64
 }
 
-/// A winning slice of a correction layer on fallback inputs, 89 bytes. The verifier
-/// regenerates the inputs and noise it needs, recomputes the t×t layer product and checks the
-/// claimed fold. Jobs' committed inputs can't be regenerated, so their correction layers
-/// aren't ticketed (yet): job tickets come from the main chunks only.
+/// A winning slice of a correction layer of a routed job, 153 bytes: the job's input roots, its
+/// input seed (inputs regenerate from it in this MVP; a deployment would read them from data
+/// availability) and the claimed fold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CorrTicket {
     pub beacon: Hash32,
     pub miner: Hash32,
-    pub nonce: u64,
+    pub root_a: Hash32,
+    pub root_b: Hash32,
+    pub input_seed: u64,
     pub i: u32,
     pub j: u32,
     /// 0 and 1: high and low limbs of X₁ against F_R; 2 and 3: E_L against W₂'s limbs.
@@ -178,12 +180,11 @@ pub struct CorrTicket {
     pub fold: (u32, u32),
 }
 
-pub const CORR_TICKET_LEN: usize = 89;
+pub const CORR_TICKET_LEN: usize = 153;
 
 impl CorrTicket {
     pub fn seed(&self) -> Hash32 {
-        let (root_a, root_b) = fallback_ids(&self.beacon, &self.miner, self.nonce);
-        derive_seed(&self.beacon, &self.miner, &root_a, &root_b)
+        derive_seed(&self.beacon, &self.miner, &self.root_a, &self.root_b)
     }
 
     /// Shares the main tickets' id space: (seed, i, j, chunk index), with layer indices after
@@ -195,9 +196,10 @@ impl CorrTicket {
 
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(CORR_TICKET_LEN);
-        out.extend_from_slice(&self.beacon);
-        out.extend_from_slice(&self.miner);
-        out.extend_from_slice(&self.nonce.to_le_bytes());
+        for h in [&self.beacon, &self.miner, &self.root_a, &self.root_b] {
+            out.extend_from_slice(h);
+        }
+        out.extend_from_slice(&self.input_seed.to_le_bytes());
         for v in [self.i, self.j] {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -216,11 +218,13 @@ impl CorrTicket {
         Some(Self {
             beacon: h(0),
             miner: h(32),
-            nonce: u64::from_le_bytes(bytes[64..72].try_into().unwrap()),
-            i: u(72),
-            j: u(76),
-            layer: bytes[80],
-            fold: (u(81), u(85)),
+            root_a: h(64),
+            root_b: h(96),
+            input_seed: u64::from_le_bytes(bytes[128..136].try_into().unwrap()),
+            i: u(136),
+            j: u(140),
+            layer: bytes[144],
+            fold: (u(145), u(149)),
         })
     }
 }
@@ -232,14 +236,13 @@ fn sparse_maps(seed: &Hash32, p: &SliceParams, chunk_map: fn(&Hash32, &SlicePara
     (flat(|m| &m.plus), flat(|m| &m.minus))
 }
 
-/// Rows x of X₁ for row block i: fallback A rows gathered by F_L, plus E_L·Π.
-fn regen_x1_rows(t: &CorrTicket, p: &SliceParams, seed: &Hash32, el: &[Vec<i8>], pi: &[u16]) -> Vec<Vec<i32>> {
+/// Rows x of X₁ for row block i: rows of A gathered by F_L, plus E_L·Π.
+fn regen_x1_rows(a: &[i8], i: usize, p: &SliceParams, seed: &Hash32, el: &[Vec<i8>], pi: &[u16]) -> Vec<Vec<i32>> {
     let (fp, fm) = sparse_maps(seed, p, fl_chunk);
-    let key = fallback_key(&t.beacon, &t.miner, t.nonce);
     (0..p.t)
         .map(|x| {
             let mut xa = vec![0i32; p.s];
-            for (c, v) in fallback_a_row(&key, t.i as usize * p.t + x, 0, p.n).into_iter().enumerate() {
+            for (c, &v) in a[(i * p.t + x) * p.n..(i * p.t + x + 1) * p.n].iter().enumerate() {
                 xa[fp[c]] += v as i32;
                 xa[fm[c]] -= v as i32;
             }
@@ -248,17 +251,16 @@ fn regen_x1_rows(t: &CorrTicket, p: &SliceParams, seed: &Hash32, el: &[Vec<i8>],
         .collect()
 }
 
-/// Columns y of W₂ for column block j: fallback B columns plus F noise (B′), gathered by
-/// E_R, minus Π·F_R.
-fn regen_w2_cols(t: &CorrTicket, p: &SliceParams, seed: &Hash32, fr: &[Vec<i8>], pi: &[u16]) -> Vec<Vec<i32>> {
+/// Columns y of W₂ for column block j: columns of B plus F noise (B′), gathered by E_R, minus
+/// Π·F_R.
+fn regen_w2_cols(b: &[i8], j: usize, p: &SliceParams, seed: &Hash32, fr: &[Vec<i8>], pi: &[u16]) -> Vec<Vec<i32>> {
     let ((fp, fm), (ep, em)) = (sparse_maps(seed, p, fl_chunk), sparse_maps(seed, p, er_chunk));
     let inv = inverse(pi);
-    let key = fallback_key(&t.beacon, &t.miner, t.nonce);
     (0..p.t)
         .map(|y| {
             let mut yb = vec![0i32; p.s];
-            for (c, v) in fallback_b_col(&key, t.j as usize * p.t + y, 0, p.n).into_iter().enumerate() {
-                let bp = v as i32 + fr[y][fp[c]] as i32 - fr[y][fm[c]] as i32;
+            for c in 0..p.n {
+                let bp = b[c * p.n + j * p.t + y] as i32 + fr[y][fp[c]] as i32 - fr[y][fm[c]] as i32;
                 yb[ep[c]] += bp;
                 yb[em[c]] -= bp;
             }
@@ -267,9 +269,11 @@ fn regen_w2_cols(t: &CorrTicket, p: &SliceParams, seed: &Hash32, fr: &[Vec<i8>],
         .collect()
 }
 
-/// Full check of one correction ticket against the main target (scaled by depth here).
-pub fn verify_corr(t: &CorrTicket, p: &SliceParams, target: u64) -> Result<u64, VerifyError> {
-    if t.layer >= LAYERS || t.nonce == 0 {
+/// Full check of one correction ticket against the main target (scaled by depth here). `a` and
+/// `b` are the job's inputs, row-major n×n; the caller vouches that they are the ones the
+/// ticket's roots commit to (the ledger takes them from the routed job the roots name).
+pub fn verify_corr(t: &CorrTicket, p: &SliceParams, target: u64, a: &[i8], b: &[i8]) -> Result<u64, VerifyError> {
+    if t.layer >= LAYERS || a.len() != p.n * p.n || b.len() != p.n * p.n {
         return Err(VerifyError::BadShape);
     }
     if t.i as usize >= p.row_blocks() || t.j as usize >= p.row_blocks() {
@@ -286,9 +290,9 @@ pub fn verify_corr(t: &CorrTicket, p: &SliceParams, target: u64) -> Result<u64, 
     let fr: Vec<Vec<i8>> = (0..p.t).map(|y| fr_col(&seed, p.s, t.j as usize * p.t + y)).collect();
     let to_limbs = |vs: Vec<Vec<i32>>| -> Vec<Vec<i32>> { vs.into_iter().map(|v| v.into_iter().map(|x| limb(x, t.layer)).collect()).collect() };
     let entries = if t.layer < 2 {
-        neg_product(&to_limbs(regen_x1_rows(t, p, &seed, &el, &pi)), &fr)
+        neg_product(&to_limbs(regen_x1_rows(a, t.i as usize, p, &seed, &el, &pi)), &fr)
     } else {
-        neg_product(&el, &to_limbs(regen_w2_cols(t, p, &seed, &fr, &pi)))
+        neg_product(&el, &to_limbs(regen_w2_cols(b, t.j as usize, p, &seed, &fr, &pi)))
     };
     if fold(&entries) != t.fold {
         return Err(VerifyError::WrongFold);
@@ -297,12 +301,12 @@ pub fn verify_corr(t: &CorrTicket, p: &SliceParams, target: u64) -> Result<u64, 
 }
 
 impl MinerJob {
-    /// The correction ticket for slice (i, j) of `layer`. Fallback jobs only: a verifier must
-    /// be able to regenerate the inputs.
-    pub fn corr_ticket(&self, tel: &Telescoped, i: u32, j: u32, layer: u8) -> CorrTicket {
-        assert!(self.nonce != 0, "correction tickets need fallback inputs");
+    /// The correction ticket for slice (i, j) of `layer`. Routed jobs only (committed inputs);
+    /// `input_seed` is the job's, so a verifier can regenerate the input.
+    pub fn corr_ticket(&self, tel: &Telescoped, i: u32, j: u32, layer: u8, input_seed: u64) -> CorrTicket {
+        assert!(self.nonce == 0, "correction tickets are for routed jobs, not fallback inputs");
         let entries = layer_product(tel, &self.noise, &self.params, i as usize, j as usize, layer);
-        CorrTicket { beacon: self.beacon, miner: self.miner, nonce: self.nonce, i, j, layer, fold: fold(&entries) }
+        CorrTicket { beacon: self.beacon, miner: self.miner, root_a: self.root_a, root_b: self.root_b, input_seed, i, j, layer, fold: fold(&entries) }
     }
 }
 
@@ -373,21 +377,25 @@ mod tests {
         assert_eq!(sum(&all).iter().map(|v| -v).collect::<Vec<_>>(), last);
     }
 
+    fn routed_job(p: SliceParams) -> MinerJob {
+        MinerJob::new(p, [3; 32], [4; 32], sample_matrix(p.n, 1), sample_matrix(p.n, 2))
+    }
+
     #[test]
     fn correction_tickets_verify_round_trip_and_match_the_reference_scores() {
         let p = params();
-        let job = MinerJob::fallback(p, [3; 32], [4; 32], 7);
+        let job = routed_job(p);
         let tel = telescope(&job);
         let scores = correction_scores(&job, &tel);
         assert_eq!(scores.len(), p.row_blocks() * p.row_blocks() * LAYERS as usize);
         let nb = p.row_blocks();
         for (i, j, layer) in [(0u32, 0u32, 0u8), (3, 5, 1), (7, 2, 2), (6, 6, 3)] {
-            let t = job.corr_ticket(&tel, i, j, layer);
+            let t = job.corr_ticket(&tel, i, j, layer, 2);
             let bytes = t.to_bytes();
             assert_eq!(bytes.len(), CORR_TICKET_LEN);
             let back = CorrTicket::from_bytes(&bytes).expect("round trip");
             assert_eq!(back, t);
-            let s = verify_corr(&back, &p, u64::MAX).expect("honest ticket verifies");
+            let s = verify_corr(&back, &p, u64::MAX, &job.a, &job.b).expect("honest ticket verifies");
             assert_eq!(s, scores[(i as usize * nb + j as usize) * LAYERS as usize + layer as usize]);
         }
     }
@@ -395,21 +403,18 @@ mod tests {
     #[test]
     fn forged_correction_tickets_are_rejected() {
         let p = params();
-        let job = MinerJob::fallback(p, [3; 32], [4; 32], 7);
+        let job = routed_job(p);
         let tel = telescope(&job);
-        let honest = job.corr_ticket(&tel, 2, 3, 1);
+        let honest = job.corr_ticket(&tel, 2, 3, 1, 2);
+        let check = |t: &CorrTicket| verify_corr(t, &p, u64::MAX, &job.a, &job.b);
         // A claimed fold the product doesn't give.
-        let forged = CorrTicket { fold: (honest.fold.0 ^ 1, honest.fold.1), ..honest.clone() };
-        assert_eq!(verify_corr(&forged, &p, u64::MAX), Err(VerifyError::WrongFold));
-        // The same fold claimed for another nonce's inputs.
-        let moved = CorrTicket { nonce: 8, ..honest.clone() };
-        assert_eq!(verify_corr(&moved, &p, u64::MAX), Err(VerifyError::WrongFold));
-        // A layer that doesn't exist.
-        let beyond = CorrTicket { layer: LAYERS, ..honest.clone() };
-        assert_eq!(verify_corr(&beyond, &p, u64::MAX), Err(VerifyError::BadShape));
-        // Nonce 0 marks committed inputs, which a verifier can't regenerate.
-        let committed = CorrTicket { nonce: 0, ..honest };
-        assert_eq!(verify_corr(&committed, &p, u64::MAX), Err(VerifyError::BadShape));
+        assert_eq!(check(&CorrTicket { fold: (honest.fold.0 ^ 1, honest.fold.1), ..honest.clone() }), Err(VerifyError::WrongFold));
+        // The same fold claimed against other inputs.
+        let other = sample_matrix(p.n, 3);
+        assert_eq!(verify_corr(&honest, &p, u64::MAX, &other, &job.b), Err(VerifyError::WrongFold));
+        // A layer that doesn't exist, and inputs of the wrong size.
+        assert_eq!(check(&CorrTicket { layer: LAYERS, ..honest.clone() }), Err(VerifyError::BadShape));
+        assert_eq!(verify_corr(&honest, &p, u64::MAX, &job.a[1..], &job.b), Err(VerifyError::BadShape));
         assert_eq!(CorrTicket::from_bytes(&[0; CORR_TICKET_LEN + 1]), None);
     }
 
@@ -421,9 +426,9 @@ mod tests {
         assert_ne!(a, fallback_inputs(&[1; 32], &[2; 32], 10, 128).0);
         assert_ne!(a, fallback_inputs(&[1; 32], &[3; 32], 9, 128).0);
         // A seek into the stream gives the same bytes as reading up to them.
-        let key = fallback_key(&[1; 32], &[2; 32], 9);
-        let row = fallback_a_row(&key, 5, 0, 128);
-        assert_eq!(fallback_a_row(&key, 5, 70, 41), row[70..111]);
+        let key = crate::ticket::fallback_key(&[1; 32], &[2; 32], 9);
+        let row = crate::ticket::fallback_a_row(&key, 5, 0, 128);
+        assert_eq!(crate::ticket::fallback_a_row(&key, 5, 70, 41), row[70..111]);
         assert_eq!(&a[5 * 128..6 * 128], &row[..]);
         assert_eq!(layer_target(1 << 40, &params()), (1u64 << 40) * 160 / 128);
         // Limbs round-trip, low limbs stay in [−64, 63].

@@ -42,7 +42,7 @@ fn time_checks<T>(tickets: &[T], check: impl Fn(&T)) -> Value {
 
 /// Every kind of ticket a validator checks: a job's (committed inputs, opened with Merkle
 /// paths), fallback mining's (inputs regenerated from beacon, miner and nonce) and
-/// Construction T's correction layers (fallback only). s = 288 is T's depth (a multiple of 32
+/// Construction T's correction layers (routed jobs only). s = 288 is T's depth (a multiple of 32
 /// for the GPU), as the devnet runs.
 fn bench_verify() -> Value {
     let cases = [
@@ -63,9 +63,11 @@ fn bench_verify() -> Value {
         let fb = MinerJob::fallback(p, [1; 32], [2; 32], 1);
         let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, l) = pick(k); fb.ticket(i, j, l) }).collect();
         rows.push(row("fallback", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify(t, &p, u64::MAX).unwrap(); })));
-        let tel = telescope(&fb);
-        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, _) = pick(k); fb.corr_ticket(&tel, i, j, (k % LAYERS as usize) as u8) }).collect();
-        rows.push(row("correction", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify_corr(t, &p, u64::MAX).unwrap(); })));
+        // A routed job's correction, with the job's inputs in hand as a validator keeps them
+        // while the job is live.
+        let tel = telescope(&job);
+        let tickets: Vec<_> = (0..samples).map(|k| { let (i, j, _) = pick(k); job.corr_ticket(&tel, i, j, (k % LAYERS as usize) as u8, 32) }).collect();
+        rows.push(row("correction", tickets[0].to_bytes().len(), time_checks(&tickets, |t| { verify_corr(t, &p, u64::MAX, &job.a, &job.b).unwrap(); })));
     }
     json!({ "bench": "ticket verification, one CPU core", "cases": rows })
 }

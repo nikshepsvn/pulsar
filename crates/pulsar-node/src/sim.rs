@@ -269,12 +269,14 @@ impl Sim {
                 if let Some(msg) = self.payloads.remove(&seq) {
                     let outs = self.nodes[to].on_message(self.now, msg);
                     self.dispatch(to, outs);
+                    self.serve_jobs(to);
                 }
             }
             Event::Timer { node, view, propose } => {
                 let kind = if propose { TimerKind::Propose(view) } else { TimerKind::ViewTimeout(view) };
                 let outs = self.nodes[node].on_timer(self.now, kind);
                 self.dispatch(node, outs);
+                self.serve_jobs(node);
             }
             Event::Mine { node } => {
                 self.mine(node);
@@ -327,8 +329,8 @@ impl Sim {
         }
     }
 
-    /// One real mining job: beacon-derived fallback inputs, every main slice and both
-    /// correction layers scored, winners submitted.
+    /// One real mining job: beacon-derived fallback inputs, every main slice scored, winners
+    /// submitted.
     fn mine(&mut self, i: usize) {
         if self.nodes[i].behavior == Behavior::Silent {
             return;
@@ -336,9 +338,23 @@ impl Sim {
         let Some((_, beacon, target, miner)) = self.nodes[i].mining_context() else { return };
         self.mine_round[i] += 1;
         let job = MinerJob::fallback(self.cfg.params.slice, beacon, miner, self.mine_round[i]);
-        let (main, corr) = crate::node::cpu_scores(&job);
-        for tx in crate::node::mined_tickets(&job, i as u16, target, &main, Some(&corr)) {
+        let main = crate::node::cpu_main_scores(&job);
+        for tx in crate::node::mined_tickets(&job, i as u16, target, &main, None) {
             let outs = self.nodes[i].submit_tx(self.now, tx);
+            self.dispatch(i, outs);
+        }
+    }
+
+    /// Mine a job routed to node `i` as soon as it arrives, as a devnet miner does before its
+    /// next fallback round: the multiply's tickets and the product it commits to.
+    fn serve_jobs(&mut self, i: usize) {
+        if self.nodes[i].behavior == Behavior::Silent {
+            return;
+        }
+        while let Some(work) = self.nodes[i].job_work() {
+            let Some((_, _, _, miner)) = self.nodes[i].mining_context() else { return };
+            let mined = crate::node::mine_job_cpu(&work, &self.cfg.params.slice, i as u16, miner);
+            let outs = self.nodes[i].job_mined(self.now, mined);
             self.dispatch(i, outs);
         }
     }

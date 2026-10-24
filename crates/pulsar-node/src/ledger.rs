@@ -28,7 +28,7 @@
 //! block (one extra draw), and a coalition leading every one of those blocks could predict
 //! routes; a threshold beacon would close both.
 
-use crate::params::{ChainParams, Genesis};
+use crate::params::{model_weights, ChainParams, Genesis};
 use crate::types::*;
 use crate::freivalds;
 use pulsar_core::matrix::sample_matrix;
@@ -38,7 +38,9 @@ use pulsar_core::telescoped::{verify_corr, CorrTicket};
 use pulsar_core::ticket::{fallback_ids, verify, Ticket};
 use pulsar_crypto::bls::{self, PkBytes};
 use pulsar_crypto::line::{id_commitment, message_x, unmask, verify_opening};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Debug)]
 pub struct Grant {
@@ -206,6 +208,14 @@ pub enum LedgerEvent {
     TxRejected { reason: String },
 }
 
+/// A routed job's inputs, A (the model's weights) and B, row-major.
+type JobInputs = Rc<(Vec<i8>, Vec<i8>)>;
+
+/// A job between routing and settlement: its server may mine it and its inputs stay cached.
+fn live(st: JobStatus) -> bool {
+    matches!(st, JobStatus::Routed(_) | JobStatus::Committed(_) | JobStatus::Challenged(_) | JobStatus::Opened(_))
+}
+
 pub struct Ledger {
     pub params: ChainParams,
     pub validators: Vec<ValidatorState>,
@@ -239,6 +249,9 @@ pub struct Ledger {
     pub ticket_bytes: HashMap<Hash, Vec<u8>>,
     pub seen_tickets: HashSet<Hash>,
     pub jobs: BTreeMap<Hash, Job>,
+    /// Inputs of live routed jobs, regenerated on their first correction ticket and kept while
+    /// the job is live: every correction ticket of a job checks against them.
+    job_inputs: RefCell<HashMap<Hash, JobInputs>>,
     pub seals: HashMap<Hash, Seal>,
     pub burned: u64,
     pub minted: u64,
@@ -290,6 +303,7 @@ impl Ledger {
             ticket_bytes: HashMap::new(),
             seen_tickets: HashSet::new(),
             jobs: BTreeMap::new(),
+            job_inputs: RefCell::new(HashMap::new()),
             seals: HashMap::new(),
             burned: 0,
             minted: 0,
@@ -404,6 +418,8 @@ impl Ledger {
             events.extend(self.route_jobs(self.next_beat));
             events.extend(self.challenge_jobs(self.next_beat));
             self.next_beat += 1;
+            let jobs = &self.jobs;
+            self.job_inputs.get_mut().retain(|id, _| jobs.get(id).is_some_and(|j| live(j.status)));
         }
         // Added after the orbit starts so this block's VRF counts for its own orbit only.
         let vrf = bls::vrf_output(&block.header.beacon_vrf);
@@ -480,7 +496,7 @@ impl Ledger {
         let deadline = count + self.params.job_timeout_blocks;
         for v in self.validators.iter_mut() {
             let due = v.pending_serves.iter().take_while(|(at, _)| *at <= c).count();
-            if let Some((_, serves)) = v.pending_serves.drain(..due).last() {
+            if let Some((_, serves)) = v.pending_serves.drain(..due).next_back() {
                 v.serves = serves;
             }
         }
@@ -695,20 +711,24 @@ impl Ledger {
         Ok(id)
     }
 
-    /// The same for a correction-layer ticket (Construction T). These exist only on fallback
-    /// inputs, which the ticket names by (beacon, miner, nonce) and the verifier regenerates.
+    /// The same for a correction-layer ticket (Construction T). These exist only for routed
+    /// jobs, whose product is the useful output: the roots must name a live job routed to this
+    /// miner, whose inputs are regenerated from its model and input seed (this MVP's stand-in
+    /// for data availability).
     pub fn check_corr_ticket(&self, miner: ValidatorId, bytes: &[u8], orbit: u64) -> Result<Hash, String> {
         let p = self.params.slice;
         let t = CorrTicket::from_bytes(bytes).ok_or("malformed")?;
         let target = self.ticket_context(miner, &t.miner, &t.beacon, orbit)?;
-        if t.nonce == 0 {
-            return Err("correction tickets need fallback inputs".into());
+        let job = self.routed_job(miner, &t.root_a, &t.root_b).ok_or("correction tickets need a job routed to this miner")?;
+        if t.input_seed != job.input_seed {
+            return Err("input seed is not the job's".into());
         }
         let id = t.id(&p);
         if self.seen_tickets.contains(&id) {
             return Err("duplicate".into());
         }
-        verify_corr(&t, &p, target).map_err(|e| format!("{e:?}"))?;
+        let inputs = self.job_inputs.borrow_mut().entry(job.id).or_insert_with(|| Rc::new((model_weights(job.model, &p), sample_matrix(p.n, job.input_seed)))).clone();
+        verify_corr(&t, &p, target, &inputs.0, &inputs.1).map_err(|e| format!("{e:?}"))?;
         Ok(id)
     }
 
@@ -734,8 +754,12 @@ impl Ledger {
         if t.nonce != 0 {
             return fallback_ids(&t.beacon, &t.miner, t.nonce) == (t.root_a, t.root_b);
         }
-        let live = |st: JobStatus| matches!(st, JobStatus::Routed(_) | JobStatus::Committed(_) | JobStatus::Challenged(_) | JobStatus::Opened(_));
-        self.jobs.values().any(|j| j.server == Some(miner) && live(j.status) && self.models[j.model as usize] == t.root_a && j.input_root == t.root_b)
+        self.routed_job(miner, &t.root_a, &t.root_b).is_some()
+    }
+
+    /// The live job routed to `miner` whose inputs these roots commit to.
+    fn routed_job(&self, miner: ValidatorId, root_a: &Hash, root_b: &Hash) -> Option<&Job> {
+        self.jobs.values().find(|j| j.server == Some(miner) && live(j.status) && self.models[j.model as usize] == *root_a && j.input_root == *root_b)
     }
 
     fn ticket(&mut self, miner: ValidatorId, bytes: &[u8], orbit: u64, corr: bool) -> LedgerEvent {

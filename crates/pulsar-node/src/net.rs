@@ -4,7 +4,7 @@
 //! `max(previous due time, now + one-way delay)`, so links stay FIFO under jitter. Clocks are
 //! wall-clock milliseconds, shared by all processes on this machine.
 
-use crate::node::{Node, Out, TimerKind};
+use crate::node::{JobWork, MinedJob, Node, Out, TimerKind};
 use crate::params::{user_key, Genesis};
 use crate::types::*;
 use pulsar_core::matrix::sample_matrix;
@@ -12,6 +12,7 @@ use pulsar_core::ticket::MinerJob;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -102,6 +103,7 @@ enum Input {
     Net(Msg),
     Timer(TimerKind),
     LocalTx(Tx),
+    JobMined(MinedJob),
 }
 
 /// Largest frame a peer may send: a full block of tickets is ~13 MB, so 32 MB is ample.
@@ -211,18 +213,34 @@ fn spawn_light_server(port: u16, snap: Arc<Mutex<LightSnapshot>>) {
     });
 }
 
-/// Main slice scores ([i][j][l]) and correction-layer scores ([i][j][layer]): on the GPU when
-/// asked and built with `metal` (Construction T's telescoped mode), else on the CPU.
-fn score_slices(job: &MinerJob, gpu: Option<&Gpu>) -> (Vec<u64>, Vec<u64>) {
+/// Main slice scores ([i][j][l]) of fallback mining: on the GPU when asked and built with
+/// `metal`, else on the CPU.
+fn score_slices(job: &MinerJob, gpu: Option<&Gpu>) -> Vec<u64> {
     #[cfg(feature = "metal")]
     if let Some(g) = gpu {
-        if let Ok(run) = g.mine_job(job, pulsar_metal::Output::Telescoped) {
-            return (run.scores, run.correction_scores);
+        if let Ok(run) = g.mine_job(job, pulsar_metal::Output::TicketsOnly) {
+            return run.scores;
         }
     }
     #[cfg(not(feature = "metal"))]
     let _ = gpu;
-    crate::node::cpu_scores(job)
+    crate::node::cpu_main_scores(job)
+}
+
+/// Mine a routed job: on the GPU, one telescoped pass scores every main slice and correction
+/// layer and leaves the exact useful product in the accumulator; otherwise the CPU path.
+fn mine_routed(work: &JobWork, params: &pulsar_core::SliceParams, id: u16, miner: Hash, gpu: Option<&Gpu>) -> MinedJob {
+    #[cfg(feature = "metal")]
+    if let Some(g) = gpu {
+        let job = MinerJob::new(*params, work.beacon, miner, crate::params::model_weights(work.model, params), sample_matrix(params.n, work.input_seed));
+        if let Ok(pulsar_metal::GpuRun { product: Some(product), scores, correction_scores, .. }) = g.mine_job(&job, pulsar_metal::Output::Telescoped) {
+            let tickets = crate::node::mined_tickets(&job, id, work.target, &scores, Some((&correction_scores, work.input_seed)));
+            return MinedJob { id: work.id, product, commit_ticket: job.ticket(0, 0, 0).to_bytes(), tickets };
+        }
+    }
+    #[cfg(not(feature = "metal"))]
+    let _ = gpu;
+    crate::node::mine_job_cpu(work, params, id, miner)
 }
 
 #[cfg(feature = "metal")]
@@ -241,23 +259,35 @@ fn open_gpu(wanted: bool) -> Option<Gpu> {
     None
 }
 
-/// Real mining on a background OS thread: beacon-derived fallback inputs, every main slice and
-/// both correction layers scored (GPU or CPU).
+/// What the miner thread mines against: (orbit, beacon, target, miner id), from `Node::mining_context`.
+type MiningCtx = Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>;
+
+/// Real mining on a background OS thread (GPU or CPU): a job routed to this node first, then
+/// beacon-derived fallback inputs, main slices only.
 #[allow(clippy::too_many_arguments)]
-fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: Arc<Mutex<Option<(u64, Hash, u64, Hash)>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64, busy_us: Arc<AtomicU64>, gpu: bool) {
+fn spawn_miner(params: pulsar_core::SliceParams, id: u16, ctx: MiningCtx, job_ctx: Arc<Mutex<Option<JobWork>>>, inbox: mpsc::UnboundedSender<Input>, jobs_per_s: f64, stop_at: u64, busy_us: Arc<AtomicU64>, gpu: bool) {
     if jobs_per_s <= 0.0 {
         return;
     }
     std::thread::spawn(move || {
         let gpu = open_gpu(gpu);
         let mut round = 0u64;
+        let mut mined_jobs = HashSet::new();
         while now_ms() < stop_at {
             let t0 = now_ms();
-            if let Some((_, beacon, target, miner)) = *ctx.lock().unwrap() {
+            let work = job_ctx.lock().unwrap().clone().filter(|w| !mined_jobs.contains(&w.id));
+            let context = *ctx.lock().unwrap();
+            if let (Some(w), Some((_, _, _, miner))) = (work, context) {
+                mined_jobs.insert(w.id);
+                let _ = inbox.send(Input::JobMined(mine_routed(&w, &params, id, miner, gpu.as_ref())));
+                busy_us.fetch_add((now_ms() - t0) * 1000, Ordering::Relaxed);
+                continue; // a paying job doesn't wait for the fallback cadence
+            }
+            if let Some((_, beacon, target, miner)) = context {
                 round += 1;
                 let job = MinerJob::fallback(params, beacon, miner, round);
-                let (main, corr) = score_slices(&job, gpu.as_ref());
-                for tx in crate::node::mined_tickets(&job, id, target, &main, Some(&corr)) {
+                let main = score_slices(&job, gpu.as_ref());
+                for tx in crate::node::mined_tickets(&job, id, target, &main, None) {
                     let _ = inbox.send(Input::LocalTx(tx));
                 }
             }
@@ -305,8 +335,9 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
     let stop_at = opts.start_at_ms + opts.duration_ms;
     let mut node = Node::new(opts.id, &genesis, crate::node::Behavior::Honest);
     let mining_ctx = Arc::new(Mutex::new(None));
+    let job_ctx = Arc::new(Mutex::new(None));
     let mining_us = Arc::new(AtomicU64::new(0));
-    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at, mining_us.clone(), opts.gpu_miner);
+    spawn_miner(genesis.params.slice, opts.id, mining_ctx.clone(), job_ctx.clone(), inbox_tx.clone(), opts.mining_jobs_per_s, stop_at, mining_us.clone(), opts.gpu_miner);
     let mut handler_us = 0u64;
     let run_start = now_ms();
 
@@ -356,6 +387,7 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
                     Input::Net(m) => node.on_message(now, m),
                     Input::Timer(k) => node.on_timer(now, k),
                     Input::LocalTx(tx) => node.submit_tx(now, tx),
+                    Input::JobMined(m) => node.job_mined(now, m),
                 };
                 handler_us += t0.elapsed().as_micros() as u64;
                 send_outs(outs, &inbox_tx);
@@ -378,12 +410,14 @@ pub async fn run_node(opts: NodeOpts, genesis: Genesis) -> crate::node::Metrics 
         }
         if now >= next_refresh {
             *mining_ctx.lock().unwrap() = node.mining_context();
+            *job_ctx.lock().unwrap() = node.job_work();
             refresh_snapshot(&node, &snap);
             next_refresh = now + 250;
         }
     }
     refresh_snapshot(&node, &snap);
     let mut metrics = node.metrics.clone();
+    metrics.tickets_by_kind = node.ticket_kinds();
     metrics.handler_us = handler_us;
     metrics.mining_us = mining_us.load(Ordering::Relaxed);
     metrics.run_ms = now_ms() - run_start;

@@ -174,6 +174,7 @@ fn summarize(metrics: &[Metrics], light: serde_json::Value) -> serde_json::Value
     let count = |p: &str| events.iter().filter(|e| e.starts_with(p)).count();
     json!({
         "nodes_reporting": metrics.len(),
+        "tickets_by_kind": metrics.first().map(|m| m.tickets_by_kind),
         "final_heights": heights,
         "height_disagreements": disagreements,
         "finality_ms": Dist::of(fin),
