@@ -17,7 +17,7 @@ use crate::hash::{hash_parts, Hash32};
 use crate::noise::{el_row, er_chunk, fl_chunk, fr_col, permutation, ChunkMap, NoiseFactors};
 use crate::params::SliceParams;
 use crate::slice::{fold, score, ticket_hash};
-use crate::ticket::{derive_seed, fallback_a_row, fallback_b_col, fallback_ids, MinerJob, VerifyError};
+use crate::ticket::{derive_seed, fallback_a_row, fallback_b_col, fallback_ids, fallback_key, MinerJob, VerifyError};
 use rayon::prelude::*;
 
 /// The correction layers of one job, all as exact integers.
@@ -210,10 +210,11 @@ fn sparse_maps(seed: &Hash32, p: &SliceParams, chunk_map: fn(&Hash32, &SlicePara
 /// Rows x of X₁ for row block i: fallback A rows gathered by F_L, plus E_L·Π.
 fn regen_x1_rows(t: &CorrTicket, p: &SliceParams, seed: &Hash32, el: &[Vec<i8>], pi: &[u16]) -> Vec<Vec<i32>> {
     let (fp, fm) = sparse_maps(seed, p, fl_chunk);
+    let key = fallback_key(&t.beacon, &t.miner, t.nonce);
     (0..p.t)
         .map(|x| {
             let mut xa = vec![0i32; p.s];
-            for (c, v) in fallback_a_row(&t.beacon, &t.miner, t.nonce, t.i as usize * p.t + x, 0, p.n).into_iter().enumerate() {
+            for (c, v) in fallback_a_row(&key, t.i as usize * p.t + x, 0, p.n).into_iter().enumerate() {
                 xa[fp[c]] += v as i32;
                 xa[fm[c]] -= v as i32;
             }
@@ -227,10 +228,11 @@ fn regen_x1_rows(t: &CorrTicket, p: &SliceParams, seed: &Hash32, el: &[Vec<i8>],
 fn regen_w2_cols(t: &CorrTicket, p: &SliceParams, seed: &Hash32, fr: &[Vec<i8>], pi: &[u16]) -> Vec<Vec<i32>> {
     let ((fp, fm), (ep, em)) = (sparse_maps(seed, p, fl_chunk), sparse_maps(seed, p, er_chunk));
     let inv = inverse(pi);
+    let key = fallback_key(&t.beacon, &t.miner, t.nonce);
     (0..p.t)
         .map(|y| {
             let mut yb = vec![0i32; p.s];
-            for (c, v) in fallback_b_col(&t.beacon, &t.miner, t.nonce, t.j as usize * p.t + y, 0, p.n).into_iter().enumerate() {
+            for (c, v) in fallback_b_col(&key, t.j as usize * p.t + y, 0, p.n).into_iter().enumerate() {
                 let bp = v as i32 + fr[y][fp[c]] as i32 - fr[y][fm[c]] as i32;
                 yb[ep[c]] += bp;
                 yb[em[c]] -= bp;
@@ -385,8 +387,9 @@ mod tests {
         assert_ne!(a, fallback_inputs(&[1; 32], &[2; 32], 10, 128).0);
         assert_ne!(a, fallback_inputs(&[1; 32], &[3; 32], 9, 128).0);
         // A seek into the stream gives the same bytes as reading up to them.
-        let row = crate::ticket::fallback_a_row(&[1; 32], &[2; 32], 9, 5, 0, 128);
-        assert_eq!(crate::ticket::fallback_a_row(&[1; 32], &[2; 32], 9, 5, 70, 41), row[70..111]);
+        let key = fallback_key(&[1; 32], &[2; 32], 9);
+        let row = fallback_a_row(&key, 5, 0, 128);
+        assert_eq!(fallback_a_row(&key, 5, 70, 41), row[70..111]);
         assert_eq!(&a[5 * 128..6 * 128], &row[..]);
         assert_eq!(layer_target(1 << 40, &params()), (1u64 << 40) * 160 / 128);
     }
