@@ -77,7 +77,7 @@ fn bench_verify() -> Value {
 /// squaring per step; the ratio is what lets every node check what one node computed.
 fn bench_vdf() -> Value {
     use pulsar_crypto::vdf;
-    let rows: Vec<Value> = [1u64 << 14, 1 << 16, 1 << 18]
+    let rows: Vec<Value> = [1u64 << 18, 1 << 20, 1 << 22]
         .into_iter()
         .map(|steps| {
             let seed = [steps as u8; 32];
