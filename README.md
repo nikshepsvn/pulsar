@@ -20,7 +20,7 @@ Local only: no token, no testnet, no mainnet, no real funds or keys.
 Every number in `docs/` comes from a run in this repo; raw outputs are in `docs/results/`.
 
 ```sh
-cargo test --workspace --release                       # 62 tests
+cargo test --workspace --release                       # 67 tests
 cargo build --release -p pulsar-node --features metal --bins
 ./target/release/pulsar-devnet --n 7 --duration-s 150 --latency regions:10 --miner metal --out-dir runs/devnet
 ./target/release/pulsar-attacks consensus --out-dir runs

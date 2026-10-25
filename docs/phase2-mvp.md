@@ -10,20 +10,21 @@ Machine: MacBook Air M3 (Mac15,12, fanless), 8 CPU cores, 10-core GPU, 24 GB, ma
 
 ## What runs
 
-`cargo test --workspace --release` passes **62 tests, 0 failures**:
+`cargo test --workspace --release` passes **67 tests, 0 failures**:
 
 | Area | Tests |
 |---|---|
 | Slice tickets (core), including the claimed fold | 14 |
 | Construction T and fallback tickets (limb layers sum to A·B, the known-product floor, regenerated inputs, forged and misattributed correction tickets) | 6 |
 | BLS and line crypto | 3 |
+| Sloth VDF (step inverts, field arithmetic, outputs verify, tampering fails) | 3 |
 | Metal GPU miner, including Construction T against the reference | 4 |
 | Jury lottery and seals | 3 |
 | Freivalds row checks | 1 |
 | Adversarial scenarios: equivocation, juror double vote, silent node, routed jobs, message loss, wrong product, unworked ticket, routed jobs mined with job-bound correction tickets | 8 |
 | End-to-end happy path | 1 |
 | Light client | 1 |
-| Beacon | 2 |
+| Beacon: VDF of older VRFs, wrong-VRF proposals, one post check per validator, junk posts can't use up a block's check | 4 |
 | Ledger timing: frozen committees, routing and refunds, slashes, leader benches, capability routing, declaration delay and queue, input checked at posting | 9 |
 | Vote checking, early nullify, adaptive timeouts | 5 |
 | Verified jobs: payment, fraud proof, audit rows, forfeit, malformed sketch | 5 |

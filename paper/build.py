@@ -405,7 +405,11 @@ def main() -> None:
     beacons = [load("devnet_n4_vdf/summary.json")["beacons"]]
     c, u, x = rental_optimum()
     s_day = 320_000 * 0.20 * 24
-    tests = (RES / "tests.txt").read_text().strip() if (RES / "tests.txt").exists() else "the test suite"
+    tests = (RES / "tests.txt").read_text().strip()
+    # tests.txt is a hand-kept breakdown; the reproduction's own count must agree with it.
+    passed, failed = re.match(r"(\d+) passed, (\d+) failed", (RES / "tests_run.txt").read_text()).groups()
+    if failed != "0" or not tests.startswith(f"{passed} tests "):
+        raise SystemExit(f"tests_run.txt ({passed} passed, {failed} failed) disagrees with tests.txt: {tests[:40]}")
     values = {
         "meta.date": "October 24, 2026",
         "meta.commit": (RES / "COMMIT").read_text().strip() if (RES / "COMMIT").exists() else "unknown",
