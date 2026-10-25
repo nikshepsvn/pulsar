@@ -1,0 +1,26 @@
+{
+  "bench": "Sloth VDF over 2^127 - 1, one CPU core",
+  "rows": [
+    {
+      "evaluate_s": 0.012525917,
+      "evaluate_us_per_step": 0.7645213012695312,
+      "ratio": 80.63860455534525,
+      "steps": 16384,
+      "verify_s": 0.000155334
+    },
+    {
+      "evaluate_s": 0.050277625,
+      "evaluate_us_per_step": 0.7671756744384766,
+      "ratio": 80.53555953874074,
+      "steps": 65536,
+      "verify_s": 0.000624291
+    },
+    {
+      "evaluate_s": 0.202418458,
+      "evaluate_us_per_step": 0.7721651382446288,
+      "ratio": 76.89940469180358,
+      "steps": 262144,
+      "verify_s": 0.00263225
+    }
+  ]
+}
