@@ -51,9 +51,14 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 - **Starts each orbit (the slow clock) on schedule.** The first finalized block of orbit k fixes
   beacon(k+1) and the ticket target, and freezes committee(k+2), so tickets mined up to orbit k−1
   decide who votes in k+2. A slash removes the validator from frozen committees not yet in use.
-- **Draws randomness from every block.** Each header carries its proposer's BLS VRF on (orbit,
-  view, beacon), checked before voting. Beacon(k+1) mixes the VRFs of every finalized block of
-  orbit k−1, after committee(k+1) was frozen. Jobs are routed on the checkpoint beat, two
+- **Draws randomness from every block, through a VDF.** Each header carries its proposer's BLS
+  VRF on (orbit, view, beacon), checked before voting. The VRFs of every finalized block of orbit
+  k−2 become the input of a Sloth VDF when orbit k−1 starts; a node evaluates it (2^22 steps,
+  nodes taking turns) and posts the output, signed, during orbit k−1; every node checks it
+  (at most once per validator and orbit, at most once per block), and
+  beacon(k+1) is fixed from it when orbit k starts. Withholding leaders can't evaluate it in
+  time to choose; if no output was posted for an orbit, a deterministic fallback keeps the chain
+  live. Jobs are routed on the checkpoint beat, two
   checkpoints after posting, by a running hash of block VRFs that must include half a checkpoint
   of blocks after the job. A job goes only to a validator that declared its model; declarations
   take effect two checkpoints after inclusion and queue, so the leader before a routing beat
@@ -98,7 +103,7 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 | Pedersen line commitments, opening checks, double-vote unmasking (Ristretto) | real |
 | Slice-ticket mining (Metal GPU with `--miner metal`, or CPU; n = 512) and verification | real |
 | Gravity vesting, slashing on equivocation and juror double votes | real |
-| Orbit beacon from every block's VRF; committees frozen before their beacon | real; the last leaders of an orbit can withhold blocks (about one bit each) |
+| Orbit beacon: every block's VRF through a Sloth VDF (2^22 steps), posted by a node and checked by all; committees frozen before it can be known | real; sequentiality conjectured; a deterministic fallback if no output is posted for an orbit |
 | Job routing on the checkpoint beat by later block VRFs, fee burn, job-to-ticket binding | real; withholding bound in Phase 3 |
 | Capability routing: model declarations (delayed two checkpoints, queued), refunds for jobs nobody serves, routing bench for lapsing servers, input checked at posting | real |
 | Routed jobs mined like any work, product committed from the mining pass | real (GPU in devnets, CPU in simulation) |
@@ -109,7 +114,7 @@ on localhost, where each link holds frames for an emulated one-way WAN delay. Ea
 | Construction T on chain: four int8 limb layers, ticketed for routed jobs only | real |
 | **Job inputs for verifiers of correction tickets** | **stub**: regenerated from the job's seed; a deployment needs data availability |
 | **Input provenance** | **stub**: job inputs are public, regenerated from a seed. Nothing checks that an input came from a real forward pass (a TOPLOC-style replay check would). |
-| Threshold beacon and DKG | not implemented; committee digests make handoffs constant-size without them |
+| Threshold beacon and DKG | not implemented; the VDF covers withholding bias, and committee digests make handoffs constant-size |
 | Validator registry | fixed at genesis; no joins, no delegation, no committee cap |
 | Jury vote transport | direct broadcast; no relays or mixnet (see the Phase 3 deanonymization study) |
 | Network | one machine with emulated delay; message loss only in the simulator; no real WAN |

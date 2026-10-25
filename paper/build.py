@@ -298,7 +298,7 @@ STUBS = [
     ("Pedersen line commitments, openings, double-vote unmasking (Ristretto)", "real"),
     ("Slice-ticket mining on the Metal GPU (devnet and M0) and verification", "real"),
     ("Gravity vesting; slashing on consensus and juror double votes", "real"),
-    ("Orbit beacon from every block's VRF; committees frozen before their beacon", "real; the last leaders of an orbit can withhold blocks (one bit each)"),
+    ("Orbit beacon: every block's VRF through a Sloth VDF; committees frozen before it can be known", "real; sequentiality conjectured; fallback if no output is posted for an orbit"),
     ("Jobs routed on the checkpoint beat by later block VRFs, fee burn, job-to-ticket binding", "real"),
     ("Capability routing: delayed, queued model declarations; refunds; routing bench; input checked at posting", "real"),
     ("Light client: committee digests, handoffs, finality, inclusion, historical ticket sampling", "real"),
@@ -309,7 +309,7 @@ STUBS = [
     ("Fallback mining on beacon-derived inputs the verifier regenerates", "real"),
     ("Input provenance (inputs are real activations)", "<b>stub</b>: inputs are public, regenerated from a seed"),
     ("Job inputs available to verifiers of correction tickets", "<b>stub</b>: regenerated from the job's seed; a deployment needs data availability"),
-    ("Threshold beacon, DKG, SNARK-compressed handoffs", "not implemented"),
+    ("Threshold beacon (a VDF instead), DKG, SNARK-compressed handoffs", "not implemented"),
     ("Delegation, validator caps, inactivity leak, persistence, state sync, contracts", "not implemented"),
     ("Jury vote transport", "direct broadcast; no relays or mixnet"),
 ]
@@ -398,6 +398,11 @@ def main() -> None:
     final = next(a for a in attacks4 if a.get("layout", "").startswith("PermPath"))
     verify_vals, verify_table = verify_section()
     kinds = load("devnet_n7_regions/summary.json")["tickets_by_kind"]
+    vdf = {r["steps"]: r for r in load("bench_vdf.json")["rows"]}
+    big = vdf[max(vdf)]
+    per_step = big["evaluate_s"] / big["steps"]
+    devnet_steps = 1 << 22
+    beacons = [load("devnet_n4_vdf/summary.json")["beacons"]]
     c, u, x = rental_optimum()
     s_day = 320_000 * 0.20 * 24
     tests = (RES / "tests.txt").read_text().strip() if (RES / "tests.txt").exists() else "the test suite"
@@ -428,6 +433,13 @@ def main() -> None:
         **tele_vals,
         **verify_vals,
         **{f"dev.{k}": f"{v:,}" for k, v in kinds.items()},
+        # The devnet's 2^22 steps at the per-step rate of the longest timed run.
+        "vdf.step_us": f"{per_step * 1e6:.2f}",
+        "vdf.eval_s": f"{per_step * devnet_steps:.1f}",
+        "vdf.verify_ms": f"{big['verify_s'] / big['steps'] * devnet_steps * 1e3:.0f}",
+        "vdf.ratio": f"{big['ratio']:.0f}",
+        "vdf.devnet_from_vdf": str(sum(b["from_vdf"] for b in beacons)),
+        "vdf.devnet_total": str(sum(b["from_vdf"] + b["fallback"] for b in beacons)),
         "table:handoff": handoff_table(),
         **handoff_values(),
         "table:stubs": stub_table(),
