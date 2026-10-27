@@ -29,5 +29,50 @@
       "country_split_corr": 0.3252,
       "questions_with_split": 25
     }
+  },
+  "specialist:norms": {
+    "norms": {
+      "one_minus_jsd": 0.9693,
+      "country_split_corr": 0.3071,
+      "questions_with_split": 68
+    }
+  },
+  "transfer:norms": {
+    "norms": {
+      "one_minus_jsd": 0.947,
+      "country_split_corr": 0.1153,
+      "questions_with_split": 66
+    }
+  },
+  "transfer:taste": {
+    "taste": {
+      "one_minus_jsd": 0.9536,
+      "country_split_corr": 0.1908,
+      "questions_with_split": 1
+    }
+  },
+  "transfer:opinions": {
+    "opinions": {
+      "one_minus_jsd": 0.8868,
+      "country_split_corr": 0.2848,
+      "questions_with_split": 24
+    }
+  },
+  "general": {
+    "norms": {
+      "one_minus_jsd": 0.9715,
+      "country_split_corr": 0.3886,
+      "questions_with_split": 68
+    },
+    "opinions": {
+      "one_minus_jsd": 0.9344,
+      "country_split_corr": 0.3592,
+      "questions_with_split": 25
+    },
+    "taste": {
+      "one_minus_jsd": 0.9852,
+      "country_split_corr": 0.8536,
+      "questions_with_split": 1
+    }
   }
 }
