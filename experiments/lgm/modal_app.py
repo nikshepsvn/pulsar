@@ -30,7 +30,7 @@ LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nik
 def opinions(model: str, train_n: int, test_n: int) -> dict:
     import urllib.request
     os.environ.update({"LGM_DATA": "/tmp/data", "LGM_MODEL": model, "LGM_BF16": "1", "LGM_TRAIN_N": str(train_n),
-                       "LGM_TEST_N": str(test_n), "LGM_BATCH": "16"})
+                       "LGM_TEST_N": str(test_n), "LGM_BATCH": "8"})
     Path("/tmp/data/goqa").mkdir(parents=True, exist_ok=True)
     urllib.request.urlretrieve("https://huggingface.co/datasets/Anthropic/llm_global_opinions/resolve/main/data/global_opinions.csv",
                                "/tmp/data/goqa/global_opinions.csv")
@@ -150,6 +150,22 @@ def save_result(name: str, payload: dict) -> None:
 def smoke() -> None:
     """Cheap first check: the 4B model loads, prompts and trains on a few rows."""
     print(opinions.remote("Qwen/Qwen3.5-4B", 64, 64))
+
+
+@app.local_entrypoint()
+def run_opinions(model: str = "Qwen/Qwen3.5-9B") -> None:
+    save_result(f"t6_global_opinions_{model.split('-')[-1].lower()}", opinions.remote(model, 6000, 2000))
+
+
+@app.local_entrypoint()
+def run_int8() -> None:
+    save_result("t7_int8_overhead", int8_overhead.remote())
+
+
+@app.local_entrypoint()
+def run_prism() -> None:
+    (LOCAL_DATA / "prism" / "emb_qwen3e4b.npy").write_bytes(prism_embed.remote())
+    print("prism embeddings saved")
 
 
 @app.local_entrypoint()

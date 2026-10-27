@@ -60,7 +60,9 @@ def letter_ids(tok) -> list[int]:
 
 def option_logprobs(model, tok, rows, ids) -> list[torch.Tensor]:
     enc = tok([prompt(r) for r in rows], return_tensors="pt", padding=True).to(DEVICE)
-    logits = model(**enc).logits[:, -1, :]
+    # Only the answer position's scores are needed; full-sequence logits over a ~250k vocabulary
+    # are what ran an H100 out of memory.
+    logits = model(**enc, logits_to_keep=1).logits[:, -1, :]
     return [torch.log_softmax(logits[i, ids[:len(r.options)]], dim=-1) for i, r in enumerate(rows)]
 
 
@@ -100,7 +102,7 @@ def train(model, tok, df, ids) -> list[float]:
         opt.zero_grad()
         loss.backward()
         opt.step()
-        losses.append(float(loss))
+        losses.append(float(loss.detach()))
     return losses
 
 
@@ -146,6 +148,8 @@ def run() -> dict:
     result["zero_shot"] = score(test_df, predict(model, tok, test_df, ids))
     print("zero-shot", result["zero_shot"], flush=True)
 
+    model.gradient_checkpointing_enable()
+    model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, task_type="CAUSAL_LM",
                                              target_modules="all-linear"))
     t0 = time.time()

@@ -16,7 +16,7 @@ import pandas as pd
 import t2_prism as shared_model
 from common import DATA, rng, save, split_people
 
-KS, MIN_PICKS, CAL_MAX = [0, 5, 10, 20, 40], 50, 40
+KS, MIN_PICKS, CAL_MAX = [0, 5, 10, 20], 30, 20
 
 
 def load() -> tuple[pd.DataFrame, np.ndarray]:

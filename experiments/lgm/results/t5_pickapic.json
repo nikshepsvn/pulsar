@@ -1,0 +1,38 @@
+{
+  "dataset": "Pick-a-Pic v1 (slice)",
+  "picks": 7692,
+  "people": 192,
+  "train_people": 153,
+  "reg_w": 0.001,
+  "seen_people_heldout": {
+    "0.001": {
+      "shared": 0.6319,
+      "personal": 0.6529
+    },
+    "0.03": {
+      "shared": 0.645,
+      "personal": 0.6393
+    },
+    "0.3": {
+      "shared": 0.6342,
+      "personal": 0.6376
+    },
+    "3.0": {
+      "shared": 0.6308,
+      "personal": 0.6308
+    }
+  },
+  "unseen_people_scored": 21,
+  "accuracy": {
+    "everyone": 0.6275,
+    "vector k=10": 0.6317,
+    "vector k=20": 0.6273,
+    "vector k=5": 0.6126
+  },
+  "accuracy_weighted_by_picks": {
+    "everyone": 0.6238,
+    "vector k=10": 0.6308,
+    "vector k=20": 0.6294,
+    "vector k=5": 0.6182
+  }
+}

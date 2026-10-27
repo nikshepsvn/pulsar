@@ -1,0 +1,49 @@
+{
+  "hidden": 4096,
+  "intermediate": 12288,
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "shapes": {
+    "512 tokens \u00b7 attn_q (h x h)": {
+      "plain_ms": 0.1463,
+      "r=32_overhead_pct": 367.1,
+      "r=64_overhead_pct": 375.2,
+      "r=128_overhead_pct": 355.5,
+      "r=288_overhead_pct": 393.7
+    },
+    "512 tokens \u00b7 mlp_up (h x i)": {
+      "plain_ms": 0.4101,
+      "r=32_overhead_pct": 229.9,
+      "r=64_overhead_pct": 242.4,
+      "r=128_overhead_pct": 209.6,
+      "r=288_overhead_pct": 295.8
+    },
+    "512 tokens \u00b7 mlp_down (i x h)": {
+      "plain_ms": 0.4275,
+      "r=32_overhead_pct": 333.5,
+      "r=64_overhead_pct": 350.4,
+      "r=128_overhead_pct": 332.4,
+      "r=288_overhead_pct": 358.4
+    },
+    "4096 tokens \u00b7 attn_q (h x h)": {
+      "plain_ms": 1.0468,
+      "r=32_overhead_pct": 92.0,
+      "r=64_overhead_pct": 97.0,
+      "r=128_overhead_pct": 84.4,
+      "r=288_overhead_pct": 93.3
+    },
+    "4096 tokens \u00b7 mlp_up (h x i)": {
+      "plain_ms": 3.1288,
+      "r=32_overhead_pct": 60.2,
+      "r=64_overhead_pct": 60.6,
+      "r=128_overhead_pct": 49.8,
+      "r=288_overhead_pct": 67.2
+    },
+    "4096 tokens \u00b7 mlp_down (i x h)": {
+      "plain_ms": 3.1653,
+      "r=32_overhead_pct": 68.0,
+      "r=64_overhead_pct": 68.9,
+      "r=128_overhead_pct": 61.8,
+      "r=288_overhead_pct": 70.3
+    }
+  }
+}

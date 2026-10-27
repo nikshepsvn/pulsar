@@ -8,6 +8,12 @@ with no chain involved. Results land in `results/`.
 | `t1_movielens.py` | Does a personal taste vector beat demographics for unseen people, alone and in rooms? What does a vector reveal? | MovieLens-1M (6,040 people), 5 folds |
 | `t2_prism.py` | Same question for people judging chatbot replies, across 75 birth countries | PRISM (1,396 people) |
 | `t3_truth_serum.py` | Does truth-serum pay keep honest minority answers, and what do herders, LLM bots and rings earn? | Simulated rooms of 50 |
+| `t4_dices.py` | Vectors vs demographics when every judge rates every item (complete rooms) | DICES-350 (123 raters × 350 items) |
+| `t5_pickapic.py` | Does a vector predict visual taste on new prompts? | Pick-a-Pic v1, 10 shards, SigLIP 2 embeddings (Modal) |
+| `t6_global_opinions.py` | Fine-tune on real country answers vs prompting; does int8 keep the answers? | GlobalOpinionQA, Qwen3.5-4B/9B on Modal H100 |
+| `modal_app.py::run_int8` | Pulsar-style noise-masked int8 GEMM cost at Qwen3.5-9B shapes (unfused proxy) | H100 |
+| `t8_para.py` | Visual taste against a rich profile (census + art/photo experience + Big Five) | PARA (438 people, 807k ratings) |
+| `t9_scale_vs_taste.py` | How much of a vector's gain is just the person's rating scale? | MovieLens-1M, PARA |
 
 ```sh
 uv venv .venv --python 3.11 && uv pip install --python .venv/bin/python numpy pandas scikit-learn pyarrow sentence-transformers
@@ -17,6 +23,11 @@ uv venv .venv --python 3.11 && uv pip install --python .venv/bin/python numpy pa
 .venv/bin/python t1_movielens.py   # ~3 min
 .venv/bin/python t2_prism.py       # ~10 min first run (embeds 68k replies), then ~1 min
 .venv/bin/python t3_truth_serum.py # ~3 min
+.venv/bin/python t4_dices.py t8_para.py t9_scale_vs_taste.py   # each under 2 min
+# GPU jobs (Modal profile with a token): one entrypoint per job, each saves its own result
+.venv/bin/python -m modal run modal_app.py::run_opinions --model Qwen/Qwen3.5-9B
+.venv/bin/python -m modal run modal_app.py::run_int8
+.venv/bin/python -m modal run modal_app.py::run_prism && LGM_PRISM_EMB=emb_qwen3e4b.npy .venv/bin/python t2_prism.py
 ```
 
 Choices fixed before looking at test people: rank 16, ridge strengths, the logistic slope that turns

@@ -1,0 +1,40 @@
+{
+  "movielens": {
+    "dataset": "MovieLens-1M",
+    "k": 20,
+    "by_model": {
+      "everyone": {
+        "rmse": 0.9615,
+        "pair_acc": 0.6973
+      },
+      "full vector": {
+        "rmse": 0.8881,
+        "pair_acc": 0.7112
+      },
+      "scale only": {
+        "rmse": 0.9063,
+        "pair_acc": 0.6973
+      }
+    },
+    "share_of_error_reduction_from_scale": 0.752
+  },
+  "para": {
+    "dataset": "PARA",
+    "k": 20,
+    "by_model": {
+      "everyone": {
+        "rmse": 0.5986,
+        "pair_acc": 0.815
+      },
+      "full vector": {
+        "rmse": 0.54,
+        "pair_acc": 0.8147
+      },
+      "scale only": {
+        "rmse": 0.5466,
+        "pair_acc": 0.815
+      }
+    },
+    "share_of_error_reduction_from_scale": 0.887
+  }
+}
