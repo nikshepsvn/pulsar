@@ -1,0 +1,179 @@
+"""The LGM tests that need a GPU, on Modal. Each job gets the cheapest GPU that does it well.
+
+  opinions   Qwen3.5-4B / 9B, prompt vs LoRA fine-tune on real country answers, then int8   H100
+  pickapic   SigLIP 2 (so400m) embeddings of Pick-a-Pic image pairs, one shard per container  L4
+  prism      Qwen3-Embedding-4B embeddings of PRISM replies (1024-d, MRL-truncated)         L40S
+  int8       Pulsar's noise-masked int8 GEMM overhead at Qwen3.5-9B layer shapes             H100
+
+Run: modal run modal_app.py::<job>   (results land in results/ and in $LGM_DATA)
+"""
+import json
+import os
+from pathlib import Path
+
+import modal
+
+HERE = Path(__file__).parent
+app = modal.App("lgm-tests")
+cache = modal.Volume.from_name("lgm-hf-cache", create_if_missing=True)
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install("torch==2.8.0", "transformers==5.21.0", "peft", "accelerate", "sentence-transformers",
+                 "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
+    .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
+    .add_local_python_source("common", "t6_global_opinions")
+)
+LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)
+def opinions(model: str, train_n: int, test_n: int) -> dict:
+    import urllib.request
+    os.environ.update({"LGM_DATA": "/tmp/data", "LGM_MODEL": model, "LGM_BF16": "1", "LGM_TRAIN_N": str(train_n),
+                       "LGM_TEST_N": str(test_n), "LGM_BATCH": "16"})
+    Path("/tmp/data/goqa").mkdir(parents=True, exist_ok=True)
+    urllib.request.urlretrieve("https://huggingface.co/datasets/Anthropic/llm_global_opinions/resolve/main/data/global_opinions.csv",
+                               "/tmp/data/goqa/global_opinions.csv")
+    import importlib
+    import common
+    import t6_global_opinions
+    importlib.reload(common)
+    t6 = importlib.reload(t6_global_opinions)
+    result = t6.run()
+    cache.commit()
+    return result
+
+
+@app.function(image=image, gpu="L4", volumes={"/cache": cache}, timeout=3600, max_containers=40)
+def pickapic_shard(name: str) -> dict:
+    import io
+    import numpy as np
+    import pyarrow.parquet as pq
+    import torch
+    from huggingface_hub import hf_hub_download
+    from PIL import Image
+    from transformers import AutoModel, AutoProcessor
+    path = hf_hub_download("pickapic-anonymous/pickapic_v1", f"data/{name}", repo_type="dataset", cache_dir="/tmp/hf")
+    t = pq.read_table(path, columns=["user_id", "jpg_0", "jpg_1", "label_0", "label_1", "has_label"]).to_pandas()
+    t = t[t.has_label & (t.label_0 != t.label_1)]
+    model = AutoModel.from_pretrained("google/siglip2-so400m-patch14-384", dtype=torch.float16).cuda().eval()
+    proc = AutoProcessor.from_pretrained("google/siglip2-so400m-patch14-384")
+
+    def embed(col) -> np.ndarray:
+        out = []
+        for i in range(0, len(t), 64):
+            imgs = [Image.open(io.BytesIO(b["bytes"] if isinstance(b, dict) else b)).convert("RGB") for b in t[col].iloc[i:i + 64]]
+            with torch.no_grad():
+                f = model.get_image_features(**proc(images=imgs, return_tensors="pt").to("cuda"))
+            f = getattr(f, "pooler_output", f)
+            out.append(torch.nn.functional.normalize(f.float(), dim=-1).cpu().numpy().astype(np.float16))
+        return np.concatenate(out)
+
+    return {"name": name, "user": t.user_id.to_numpy(), "y": (t.label_0 > t.label_1).to_numpy(),
+            "e0": embed("jpg_0"), "e1": embed("jpg_1")}
+
+
+@app.function(image=image, gpu="L40S", volumes={"/cache": cache}, timeout=3600)
+def prism_embed() -> bytes:
+    import io
+    import numpy as np
+    import pandas as pd
+    from huggingface_hub import hf_hub_download
+    from sentence_transformers import SentenceTransformer
+    path = hf_hub_download("HannahRoseKirk/prism-alignment", "utterances.jsonl", repo_type="dataset", cache_dir="/tmp/hf")
+    utt = pd.read_json(path, lines=True)
+    model = SentenceTransformer("Qwen/Qwen3-Embedding-4B", device="cuda", truncate_dim=1024,
+                                model_kwargs={"dtype": "bfloat16"})
+    texts = (utt.user_prompt.str[:300] + "\n\n" + utt.model_response.str[:1200]).tolist()
+    emb = model.encode(texts, batch_size=64, normalize_embeddings=True, show_progress_bar=False).astype(np.float16)
+    buf = io.BytesIO()
+    np.save(buf, emb)
+    cache.commit()
+    return buf.getvalue()
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=1800)
+def int8_overhead() -> dict:
+    """Time a plain int8 GEMM against Pulsar-style low-rank noise masking at real LGM shapes.
+
+    Miner computes (A + Ea)(B + Eb) with rank-r noise Ea = Ua Va, Eb = Ub Vb, then removes it:
+    C = (A+Ea)(B+Eb) - Ea(B+Eb) - A Eb, using the low-rank factors. Proxy only: it leaves out
+    tile hashing, tickets and Construction T's extra layers.
+    """
+    import torch
+    from transformers import AutoConfig
+    cfg = AutoConfig.from_pretrained("Qwen/Qwen3.5-9B")
+    text = getattr(cfg, "text_config", cfg)
+    h, inter = text.hidden_size, text.intermediate_size
+
+    def bench(fn, reps=50) -> float:
+        for _ in range(5):
+            fn()
+        torch.cuda.synchronize()
+        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        start.record()
+        for _ in range(reps):
+            fn()
+        end.record()
+        torch.cuda.synchronize()
+        return start.elapsed_time(end) / reps
+
+    rint = lambda *s: torch.randint(-64, 64, s, dtype=torch.int8, device="cuda")
+    out = {"hidden": h, "intermediate": inter, "gpu": torch.cuda.get_device_name(), "shapes": {}}
+    for tokens in (512, 4096):
+        for name, (k, n) in {"attn_q (h x h)": (h, h), "mlp_up (h x i)": (h, inter), "mlp_down (i x h)": (inter, h)}.items():
+            a, b = rint(tokens, k), rint(k, n)
+            base = bench(lambda: torch._int_mm(a, b))
+            row = {"plain_ms": round(base, 4)}
+            for r in (32, 64, 128, 288):
+                ua, va, ub, vb = rint(tokens, r), rint(r, k), rint(k, r), rint(r, n)
+
+                def masked():
+                    an = a + torch._int_mm(ua, va).clamp(-64, 63).to(torch.int8)
+                    bn = b + torch._int_mm(ub, vb).clamp(-64, 63).to(torch.int8)
+                    c = torch._int_mm(an, bn)
+                    c -= torch._int_mm(ua, torch._int_mm(va, bn).clamp(-127, 127).to(torch.int8))
+                    c -= torch._int_mm(torch._int_mm(a, ub).clamp(-127, 127).to(torch.int8), vb)
+                    return c
+                row[f"r={r}_overhead_pct"] = round(100 * (bench(masked) / base - 1), 1)
+            out["shapes"][f"{tokens} tokens · {name}"] = row
+    return out
+
+
+def save_result(name: str, payload: dict) -> None:
+    (HERE / "results").mkdir(exist_ok=True)
+    (HERE / "results" / f"{name}.json").write_text(json.dumps(payload, indent=2, default=float))
+    print("saved", name)
+
+
+@app.local_entrypoint()
+def smoke() -> None:
+    """Cheap first check: the 4B model loads, prompts and trains on a few rows."""
+    print(opinions.remote("Qwen/Qwen3.5-4B", 64, 64))
+
+
+@app.local_entrypoint()
+def all_jobs() -> None:
+    import numpy as np
+    jobs = {"opinions_4b": opinions.spawn("Qwen/Qwen3.5-4B", 6000, 2000),
+            "opinions_9b": opinions.spawn("Qwen/Qwen3.5-9B", 6000, 2000),
+            "int8": int8_overhead.spawn(), "prism": prism_embed.spawn()}
+    from huggingface_hub import list_repo_files
+    shards = sorted(f.split("/")[-1] for f in list_repo_files("pickapic-anonymous/pickapic_v1", repo_type="dataset") if "/train-" in f)
+    chosen = shards[:: len(shards) // 40][:40]
+    out = LOCAL_DATA / "pickapic_siglip"
+    out.mkdir(parents=True, exist_ok=True)
+    for r in pickapic_shard.map(chosen, return_exceptions=True):
+        if isinstance(r, Exception):
+            print("shard failed:", r)
+            continue
+        np.savez_compressed(out / r["name"].replace(".parquet", ".npz"), user=r["user"], y=r["y"], e0=r["e0"], e1=r["e1"])
+    print("pickapic shards saved:", len(list(out.glob("*.npz"))))
+    (LOCAL_DATA / "prism" / "emb_qwen3e4b.npy").write_bytes(jobs["prism"].get())
+    print("prism embeddings saved")
+    save_result("t7_int8_overhead", jobs["int8"].get())
+    for name in ("opinions_4b", "opinions_9b"):
+        try:
+            save_result(f"t6_global_opinions_{name[-2:]}", jobs[name].get())
+        except Exception as e:  # keep the other results if one model fails
+            print(name, "failed:", e)

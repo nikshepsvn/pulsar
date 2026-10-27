@@ -1,0 +1,166 @@
+{
+  "dataset": "DICES-350",
+  "raters": 123,
+  "items": 350,
+  "rank": 8,
+  "person": {
+    "demographics": {
+      "rmse": 0.4116,
+      "acc": 0.734
+    },
+    "everyone": {
+      "rmse": 0.4101,
+      "acc": 0.7351
+    },
+    "vector k=10": {
+      "rmse": 0.3687,
+      "acc": 0.7916
+    },
+    "vector k=10 +demo": {
+      "rmse": 0.3687,
+      "acc": 0.7928
+    },
+    "vector k=20": {
+      "rmse": 0.3621,
+      "acc": 0.8008
+    },
+    "vector k=20 +demo": {
+      "rmse": 0.3621,
+      "acc": 0.8003
+    },
+    "vector k=40": {
+      "rmse": 0.3569,
+      "acc": 0.8076
+    },
+    "vector k=40 +demo": {
+      "rmse": 0.3569,
+      "acc": 0.8065
+    },
+    "vector k=5": {
+      "rmse": 0.3787,
+      "acc": 0.7769
+    },
+    "vector k=5 +demo": {
+      "rmse": 0.3788,
+      "acc": 0.7766
+    }
+  },
+  "room": {
+    "demographic": {
+      "rooms": 10,
+      "questions": 3100,
+      "sizes": {
+        "Asian/Asian subcontinent": 26,
+        "Black/African American": 29,
+        "LatinX, Latino, Hispanic or Spanish Origin": 22,
+        "Man": 61,
+        "Multiracial": 16,
+        "White": 30,
+        "Woman": 62,
+        "gen x+": 31,
+        "gen z": 56,
+        "millenial": 36
+      },
+      "mae_pts": {
+        "everyone": 5.32,
+        "demographics": 4.15,
+        "vectors": 4.39
+      },
+      "vectors_minus_demographics_ci95_pts": [
+        0.19,
+        0.3
+      ],
+      "by_room_pts": {
+        "Asian/Asian subcontinent": {
+          "demographics": 4.8,
+          "everyone": 5.78,
+          "vectors": 4.94
+        },
+        "Black/African American": {
+          "demographics": 4.43,
+          "everyone": 5.09,
+          "vectors": 4.79
+        },
+        "LatinX, Latino, Hispanic or Spanish Origin": {
+          "demographics": 5.39,
+          "everyone": 6.4,
+          "vectors": 5.72
+        },
+        "Man": {
+          "demographics": 2.55,
+          "everyone": 3.46,
+          "vectors": 3.24
+        },
+        "Multiracial": {
+          "demographics": 6.44,
+          "everyone": 9.02,
+          "vectors": 6.54
+        },
+        "White": {
+          "demographics": 4.5,
+          "everyone": 7.22,
+          "vectors": 4.39
+        },
+        "Woman": {
+          "demographics": 2.48,
+          "everyone": 3.41,
+          "vectors": 2.66
+        },
+        "gen x+": {
+          "demographics": 4.35,
+          "everyone": 5.38,
+          "vectors": 4.44
+        },
+        "gen z": {
+          "demographics": 2.71,
+          "everyone": 3.05,
+          "vectors": 2.84
+        },
+        "millenial": {
+          "demographics": 3.84,
+          "everyone": 4.43,
+          "vectors": 4.38
+        }
+      }
+    },
+    "taste": {
+      "rooms": 3,
+      "questions": 930,
+      "sizes": {
+        "middle third": 39,
+        "most lenient third": 43,
+        "strictest third": 41
+      },
+      "mae_pts": {
+        "everyone": 14.98,
+        "demographics": 14.79,
+        "vectors": 5.34
+      },
+      "vectors_minus_demographics_ci95_pts": [
+        -9.98,
+        -8.88
+      ],
+      "by_room_pts": {
+        "middle third": {
+          "demographics": 5.55,
+          "everyone": 5.49,
+          "vectors": 5.63
+        },
+        "most lenient third": {
+          "demographics": 18.38,
+          "everyone": 18.84,
+          "vectors": 4.86
+        },
+        "strictest third": {
+          "demographics": 20.43,
+          "everyone": 20.62,
+          "vectors": 5.53
+        }
+      }
+    }
+  },
+  "privacy": {
+    "rater_gender=Woman auc": 0.394,
+    "rater_race=White auc": 0.5194
+  }
+}

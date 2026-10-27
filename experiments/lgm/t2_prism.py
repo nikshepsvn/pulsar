@@ -7,6 +7,8 @@ predict which reply they score higher on their other choices.
 
 Run: .venv/bin/python t2_prism.py
 """
+import os
+
 import numpy as np
 import pandas as pd
 import torch
@@ -18,6 +20,7 @@ from common import DATA, rng, save, split_people
 K, KS, EPOCHS = 16, [0, 2, 5, 10], 400
 REG_W, REG_B = 1e-3, 1e-4  # tuned on seen people's held-out answers (tune_reg), never on test people
 ROOT = DATA / "prism"
+EMB = os.environ.get("LGM_PRISM_EMB", "emb.npy")  # emb_qwen3e4b.npy: Qwen3-Embedding-4B from modal_app.py
 
 
 def embed(texts: list[str]) -> np.ndarray:
@@ -30,9 +33,9 @@ def embed(texts: list[str]) -> np.ndarray:
 def load() -> tuple[pd.DataFrame, np.ndarray, pd.DataFrame]:
     utt = pd.read_json(ROOT / "utterances.jsonl", lines=True)
     survey = pd.read_json(ROOT / "survey.jsonl", lines=True).set_index("user_id")
-    cache = ROOT / "emb.npy"
+    cache = ROOT / EMB
     if cache.exists():
-        emb = np.load(cache)
+        emb = np.load(cache).astype(np.float32)
     else:
         emb = embed((utt.user_prompt.str[:300] + "\n\n" + utt.model_response.str[:1200]).tolist())
         np.save(cache, emb)
@@ -170,7 +173,8 @@ def main() -> None:
     result = {"dataset": "PRISM", "taste_dims": K, "reg_w": REG_W, "pairs": len(p),
               "train_people": len(train_users), "seen_people_heldout": tuning,
               "person": person, "privacy": privacy(train_vecs, test_vecs, survey)}
-    print(save("t2_prism", result))
+    result["embedder"] = "MiniLM-L6" if EMB == "emb.npy" else EMB
+    print(save("t2_prism" if EMB == "emb.npy" else "t2_prism_qwen3e4b", result))
     print(person["accuracy"], result["privacy"])
 
 
