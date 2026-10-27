@@ -1,0 +1,24 @@
+{
+  "deepseek/deepseek-v4.1-flash": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.9146,
+        "country_split_corr": -0.006,
+        "questions_with_split": 58
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  },
+  "qwen/qwen3.8-flash": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.8981,
+        "country_split_corr": 0.0151,
+        "questions_with_split": 41
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  }
+}

@@ -34,6 +34,9 @@ def chat(tok, text: str) -> str:
 def parse_percent(text: str, n: int) -> np.ndarray | None:
     found = dict(re.findall(r"\b([A-J])\s*[:=\-]\s*(\d+(?:\.\d+)?)\s*%?", text))
     vals = np.array([float(found.get(LETTERS[i], "nan")) for i in range(n)])
+    # Models often leave out an option they put at 0% (e.g. "Unsure"); accept that when the rest add up.
+    if np.isnan(vals).any() and 90 <= np.nansum(vals) <= 110:
+        vals = np.nan_to_num(vals)
     if np.isnan(vals).any() or vals.sum() <= 0:
         return None
     return vals / vals.sum()

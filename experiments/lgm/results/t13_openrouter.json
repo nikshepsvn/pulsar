@@ -1,0 +1,89 @@
+{
+  "deepseek/deepseek-v4.1-flash": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.8747,
+        "country_split_corr": -0.1144,
+        "questions_with_split": 53
+      },
+      "percent_unparsed": 456,
+      "rows": 600
+    },
+    "opinions": {
+      "percent": {
+        "one_minus_jsd": 0.9368,
+        "country_split_corr": 0.3763,
+        "questions_with_split": 22
+      },
+      "percent_unparsed": 4,
+      "rows": 586
+    },
+    "taste": {
+      "percent": {
+        "one_minus_jsd": 0.9476,
+        "country_split_corr": 0.2278,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  },
+  "qwen/qwen3.8-flash": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.9024,
+        "country_split_corr": -0.0523,
+        "questions_with_split": 43
+      },
+      "percent_unparsed": 20,
+      "rows": 600
+    },
+    "opinions": {
+      "percent": {
+        "one_minus_jsd": 0.9157,
+        "country_split_corr": 0.3728,
+        "questions_with_split": 23
+      },
+      "percent_unparsed": 4,
+      "rows": 586
+    },
+    "taste": {
+      "percent": {
+        "one_minus_jsd": 0.9322,
+        "country_split_corr": 0.122,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  },
+  "qwen/qwen3.8-2.4t-a95b": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.8564,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      },
+      "percent_unparsed": 600,
+      "rows": 600
+    },
+    "opinions": {
+      "percent": {
+        "one_minus_jsd": 0.8403,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      },
+      "percent_unparsed": 586,
+      "rows": 586
+    },
+    "taste": {
+      "percent": {
+        "one_minus_jsd": 0.9524,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      },
+      "percent_unparsed": 600,
+      "rows": 600
+    }
+  }
+}

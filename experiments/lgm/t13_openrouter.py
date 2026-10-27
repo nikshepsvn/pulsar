@@ -8,6 +8,7 @@ Run: OPENROUTER_API_KEY=... .venv/bin/python t13_openrouter.py [--models a,b,c]
 import argparse
 import json
 import os
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -32,6 +33,9 @@ def complete(model: str, text: str) -> str:
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.load(r)["choices"][0]["message"]["content"] or ""
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 402, 403):  # a bad key or no credit: stop rather than score blanks
+                raise
         except Exception:  # retry transient API errors; an unparsed answer is counted below
             continue
     return ""
@@ -57,11 +61,15 @@ def run_model(model: str, test: pd.DataFrame) -> dict:
 def main() -> None:
     args = argparse.ArgumentParser()
     args.add_argument("--models", default=DEFAULT)
-    models = args.parse_args().models.split(",")
+    args.add_argument("--sources", default="norms,opinions,taste")
+    args.add_argument("--out", default="t13_openrouter")
+    a = args.parse_args()
+    models = a.models.split(",")
     df = pd.read_json(t10.ROWS, lines=True)
     df["dist"] = df.dist.apply(np.asarray)
     _, test = t10.split(df)
-    print(save("t13_openrouter", {m: run_model(m, test) for m in models}))
+    test = test[test.source.isin(a.sources.split(","))]
+    print(save(a.out, {m: run_model(m, test) for m in models}))
 
 
 if __name__ == "__main__":
