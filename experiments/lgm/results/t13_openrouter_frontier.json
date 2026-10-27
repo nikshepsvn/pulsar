@@ -1,0 +1,60 @@
+{
+  "anthropic/claude-haiku-5.5": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.9104,
+        "country_split_corr": -0.0374,
+        "questions_with_split": 68
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    },
+    "opinions": {
+      "percent": {
+        "one_minus_jsd": 0.9363,
+        "country_split_corr": 0.4161,
+        "questions_with_split": 24
+      },
+      "percent_unparsed": 5,
+      "rows": 586
+    },
+    "taste": {
+      "percent": {
+        "one_minus_jsd": 0.9495,
+        "country_split_corr": 0.1592,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  },
+  "openai/gpt-6.1-terra": {
+    "norms": {
+      "percent": {
+        "one_minus_jsd": 0.9308,
+        "country_split_corr": 0.0092,
+        "questions_with_split": 68
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    },
+    "opinions": {
+      "percent": {
+        "one_minus_jsd": 0.9518,
+        "country_split_corr": 0.5894,
+        "questions_with_split": 25
+      },
+      "percent_unparsed": 0,
+      "rows": 586
+    },
+    "taste": {
+      "percent": {
+        "one_minus_jsd": 0.9705,
+        "country_split_corr": 0.6173,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  }
+}
