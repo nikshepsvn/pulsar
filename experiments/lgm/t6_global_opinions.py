@@ -91,10 +91,12 @@ def score(df, preds) -> dict:
             "questions_with_split": len(corrs)}
 
 
-def train(model, tok, df, ids) -> list[float]:
+def train(model, tok, df, ids, on_step=None) -> list[float]:
+    """One epoch. `on_step(step, total, losses)` runs after each step, for progress lines and checkpoints."""
     model.train()
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=LR)
     losses = []
+    total = (len(df) + BATCH - 1) // BATCH
     for i in range(0, len(df), BATCH):
         rows = [r for _, r in df.iloc[i:i + BATCH].iterrows()]
         lps = option_logprobs(model, tok, rows, ids)
@@ -103,6 +105,8 @@ def train(model, tok, df, ids) -> list[float]:
         loss.backward()
         opt.step()
         losses.append(float(loss.detach()))
+        if on_step:
+            on_step(len(losses), total, losses)
     return losses
 
 

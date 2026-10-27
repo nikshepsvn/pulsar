@@ -76,29 +76,33 @@ def frontier_job(model_name: str) -> dict:
     return result
 
 
-def _scale(model_name: str, batch: int) -> dict:
+def _scale(model_name: str, batch: int, smoke: bool = False) -> dict:
     os.environ.update({"LGM_MODEL": model_name, "LGM_BF16": "1", "LGM_BATCH": str(batch)})
+    if smoke:
+        os.environ["LGM_SMOKE"] = "1"
     import importlib
     import t6_global_opinions
     import t10_general
     import t15_scale
     for m in (t6_global_opinions, t10_general):
         importlib.reload(m)
-    result = importlib.reload(t15_scale).run("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl")
+    save_dir = f"/cache/adapters/{model_name.split('/')[-1].lower()}-v2{'-smoke' if smoke else ''}"
+    os.makedirs(save_dir, exist_ok=True)
+    result = importlib.reload(t15_scale).run("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl", save_dir, cache.commit)
     cache.commit()
     return result
 
 
 @app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=4 * 3600)
-def scale_small(model_name: str) -> dict:
+def scale_small(model_name: str, smoke: bool = False) -> dict:
     """Test 15 on a small model (fits an H100)."""
-    return _scale(model_name, 8)
+    return _scale(model_name, 8, smoke)
 
 
 @app.function(image=image, gpu="H200", volumes={"/cache": cache}, timeout=6 * 3600)
-def scale_large(model_name: str) -> dict:
+def scale_large(model_name: str, smoke: bool = False) -> dict:
     """Test 15 on a 27B model: an H200 for its 141 GB."""
-    return _scale(model_name, 4)
+    return _scale(model_name, 4, smoke)
 
 
 @app.function(image=image, gpu="L4", volumes={"/cache": cache}, timeout=3600, max_containers=40)
@@ -240,9 +244,13 @@ def run_frontier(models: str = "Qwen/Qwen3.6-27B,Qwen/Qwen3.8-27B", out: str = "
 
 
 @app.local_entrypoint()
-def run_scale(model: str = "Qwen/Qwen3.5-4B", large: bool = False) -> None:
+def run_scale(model: str = "Qwen/Qwen3.5-4B", large: bool = False, smoke: bool = False) -> None:
     job = scale_large if large else scale_small
-    save_result(f"t15_scale_{model.split('/')[-1].lower()}", job.remote(model))
+    result = job.remote(model, smoke)
+    if smoke:
+        print("SMOKE OK", json.dumps({k: result[k] for k in ("train_rows", "curve", "adapter")}, default=str)[:1500])
+        return
+    save_result(f"t15_scale_{model.split('/')[-1].lower()}", result)
 
 
 @app.local_entrypoint()
