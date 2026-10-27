@@ -1,0 +1,37 @@
+{
+  "model": "Qwen/Qwen3.5-4B",
+  "countries": 20,
+  "train_rows": 6000,
+  "test_rows": 2000,
+  "test_questions": 370,
+  "uniform": {
+    "one_minus_jsd": 0.854,
+    "country_split_corr": NaN,
+    "questions_with_split": 0
+  },
+  "zero_shot": {
+    "one_minus_jsd": 0.873,
+    "country_split_corr": 0.1842,
+    "questions_with_split": 171
+  },
+  "train_minutes": 5.7,
+  "train_loss_first_last_100": [
+    1.2148,
+    1.104
+  ],
+  "fine_tuned": {
+    "one_minus_jsd": 0.9461,
+    "country_split_corr": 0.4631,
+    "questions_with_split": 171
+  },
+  "fine_tuned_int8": {
+    "one_minus_jsd": 0.9463,
+    "country_split_corr": 0.4571,
+    "questions_with_split": 171
+  },
+  "int8_shift": {
+    "mean_jsd_vs_fp32": 0.00094,
+    "p95_jsd_vs_fp32": 0.00255,
+    "top_choice_unchanged": 0.9265
+  }
+}

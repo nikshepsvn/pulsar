@@ -23,7 +23,7 @@ uv venv .venv --python 3.11 && uv pip install --python .venv/bin/python numpy pa
 .venv/bin/python t1_movielens.py   # ~3 min
 .venv/bin/python t2_prism.py       # ~10 min first run (embeds 68k replies), then ~1 min
 .venv/bin/python t3_truth_serum.py # ~3 min
-.venv/bin/python t4_dices.py t8_para.py t9_scale_vs_taste.py   # each under 2 min
+for t in t4_dices t8_para t9_scale_vs_taste; do .venv/bin/python $t.py; done   # each under 2 min
 # GPU jobs (Modal profile with a token): one entrypoint per job, each saves its own result
 .venv/bin/python -m modal run modal_app.py::run_opinions --model Qwen/Qwen3.5-9B
 .venv/bin/python -m modal run modal_app.py::run_int8
