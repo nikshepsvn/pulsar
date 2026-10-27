@@ -1,0 +1,90 @@
+{
+  "Qwen/Qwen3.6-27B": {
+    "norms": {
+      "letters": {
+        "one_minus_jsd": 0.8487,
+        "country_split_corr": -0.0181,
+        "questions_with_split": 68
+      },
+      "percent": {
+        "one_minus_jsd": 0.8506,
+        "country_split_corr": -0.0912,
+        "questions_with_split": 6
+      },
+      "percent_unparsed": 579,
+      "rows": 600
+    },
+    "opinions": {
+      "letters": {
+        "one_minus_jsd": 0.8444,
+        "country_split_corr": 0.3786,
+        "questions_with_split": 25
+      },
+      "percent": {
+        "one_minus_jsd": 0.9141,
+        "country_split_corr": 0.2992,
+        "questions_with_split": 20
+      },
+      "percent_unparsed": 6,
+      "rows": 586
+    },
+    "taste": {
+      "letters": {
+        "one_minus_jsd": 0.8346,
+        "country_split_corr": 0.069,
+        "questions_with_split": 1
+      },
+      "percent": {
+        "one_minus_jsd": 0.9208,
+        "country_split_corr": 0.0546,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  },
+  "Qwen/Qwen3.8-27B": {
+    "norms": {
+      "letters": {
+        "one_minus_jsd": 0.8568,
+        "country_split_corr": -0.0694,
+        "questions_with_split": 68
+      },
+      "percent": {
+        "one_minus_jsd": 0.8539,
+        "country_split_corr": -0.1011,
+        "questions_with_split": 4
+      },
+      "percent_unparsed": 590,
+      "rows": 600
+    },
+    "opinions": {
+      "letters": {
+        "one_minus_jsd": 0.8743,
+        "country_split_corr": 0.3184,
+        "questions_with_split": 25
+      },
+      "percent": {
+        "one_minus_jsd": 0.901,
+        "country_split_corr": 0.2459,
+        "questions_with_split": 18
+      },
+      "percent_unparsed": 16,
+      "rows": 586
+    },
+    "taste": {
+      "letters": {
+        "one_minus_jsd": 0.8453,
+        "country_split_corr": 0.1317,
+        "questions_with_split": 1
+      },
+      "percent": {
+        "one_minus_jsd": 0.9308,
+        "country_split_corr": 0.109,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  }
+}

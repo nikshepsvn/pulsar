@@ -1,0 +1,46 @@
+{
+  "openai/gpt-oss-20b": {
+    "norms": {
+      "letters": {
+        "one_minus_jsd": 0.8873,
+        "country_split_corr": -0.0962,
+        "questions_with_split": 68
+      },
+      "percent": {
+        "one_minus_jsd": 0.9164,
+        "country_split_corr": -0.0451,
+        "questions_with_split": 36
+      },
+      "percent_unparsed": 47,
+      "rows": 600
+    },
+    "opinions": {
+      "letters": {
+        "one_minus_jsd": 0.8417,
+        "country_split_corr": 0.1782,
+        "questions_with_split": 25
+      },
+      "percent": {
+        "one_minus_jsd": 0.8662,
+        "country_split_corr": 0.2449,
+        "questions_with_split": 14
+      },
+      "percent_unparsed": 34,
+      "rows": 586
+    },
+    "taste": {
+      "letters": {
+        "one_minus_jsd": 0.9327,
+        "country_split_corr": 0.1162,
+        "questions_with_split": 1
+      },
+      "percent": {
+        "one_minus_jsd": 0.9418,
+        "country_split_corr": 0.0419,
+        "questions_with_split": 1
+      },
+      "percent_unparsed": 0,
+      "rows": 600
+    }
+  }
+}

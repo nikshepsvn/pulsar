@@ -21,7 +21,7 @@ image = (
     .pip_install("torch==2.8.0", "transformers==5.21.0", "peft", "accelerate", "sentence-transformers",
                  "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
-    .add_local_python_source("common", "t6_global_opinions", "t10_general")
+    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
                     "/root/general_rows.jsonl")
 )
@@ -55,6 +55,21 @@ def general_job(mode: str) -> dict:
     import t10_general
     importlib.reload(t6_global_opinions)
     result = {"mode": mode, "scores": importlib.reload(t10_general).run(mode, "/root/general_rows.jsonl")}
+    cache.commit()
+    return result
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=2 * 3600)
+def frontier_job(model_name: str) -> dict:
+    """Test 12: a 27B model, prompted only, on test 10's held-out questions."""
+    os.environ.update({"LGM_BF16": "1"})
+    import importlib
+    import t6_global_opinions
+    import t10_general
+    import t12_frontier
+    for m in (t6_global_opinions, t10_general):
+        importlib.reload(m)
+    result = {"model": model_name, "scores": importlib.reload(t12_frontier).run(model_name, "/root/general_rows.jsonl")}
     cache.commit()
     return result
 
@@ -183,6 +198,18 @@ def run_general() -> None:
         done[r["mode"]] = r["scores"]
         save_result("t10_general", done)
         print(r["mode"], r["scores"], flush=True)
+
+
+@app.local_entrypoint()
+def run_frontier(models: str = "Qwen/Qwen3.6-27B,Qwen/Qwen3.8-27B", out: str = "t12_frontier") -> None:
+    done = {}
+    for r in frontier_job.map(models.split(","), order_outputs=False, return_exceptions=True):
+        if isinstance(r, Exception):
+            print("run failed:", r)
+            continue
+        done[r["model"]] = r["scores"]
+        save_result(out, done)
+        print(r["model"], r["scores"], flush=True)
 
 
 @app.local_entrypoint()
