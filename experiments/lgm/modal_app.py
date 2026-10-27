@@ -20,6 +20,7 @@ image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("torch==2.8.0", "transformers==5.21.0", "peft", "accelerate", "sentence-transformers",
                  "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
+    .pip_install("unsloth")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
     .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
@@ -76,8 +77,8 @@ def frontier_job(model_name: str) -> dict:
     return result
 
 
-def _scale(model_name: str, batch: int, smoke: bool = False) -> dict:
-    os.environ.update({"LGM_MODEL": model_name, "LGM_BF16": "1", "LGM_BATCH": str(batch)})
+def _scale(model_name: str, batch: int, smoke: bool = False, tag: str = "v2", env: dict | None = None) -> dict:
+    os.environ.update({"LGM_MODEL": model_name, "LGM_BF16": "1", "LGM_BATCH": str(batch), **(env or {})})
     if smoke:
         os.environ["LGM_SMOKE"] = "1"
     import importlib
@@ -86,7 +87,7 @@ def _scale(model_name: str, batch: int, smoke: bool = False) -> dict:
     import t15_scale
     for m in (t6_global_opinions, t10_general):
         importlib.reload(m)
-    save_dir = f"/cache/adapters/{model_name.split('/')[-1].lower()}-v2{'-smoke' if smoke else ''}"
+    save_dir = f"/cache/adapters/{model_name.split('/')[-1].lower()}-{tag}{'-smoke' if smoke else ''}"
     os.makedirs(save_dir, exist_ok=True)
     result = importlib.reload(t15_scale).run("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl", save_dir, cache.commit)
     cache.commit()
@@ -241,6 +242,28 @@ def run_frontier(models: str = "Qwen/Qwen3.6-27B,Qwen/Qwen3.8-27B", out: str = "
         done[r["model"]] = r["scores"]
         save_result(out, done)
         print(r["model"], r["scores"], flush=True)
+
+
+# Test 16: base (not chat-tuned) models, lower learning rate, bigger batch, Unsloth where supported.
+BASE_ENV = {"LGM_LR": "1e-4", "LGM_EVERY": "500", "LGM_UNSLOTH": "1"}
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=4 * 3600)
+def base_job(model_name: str, smoke: bool = False) -> dict:
+    return _scale(model_name, 16, smoke, "base", BASE_ENV)
+
+
+@app.local_entrypoint()
+def run_base(models: str = "LiquidAI/LFM3-1.7B-Base,Qwen/Qwen3.5-4B-Base,Qwen/Qwen3.5-9B-Base,google/gemma-4-12B",
+             smoke: bool = False) -> None:
+    names = models.split(",")
+    for name, result in zip(names, base_job.starmap([(m, smoke) for m in names], return_exceptions=True)):
+        if isinstance(result, Exception):
+            print(f"FAILED {name}: {result!r}"[:600], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {name} trainer={result['trainer']}", json.dumps(result["curve"], default=str)[:400], flush=True)
+        else:
+            save_result(f"t16_base_{name.split('/')[-1].lower()}", result)
 
 
 @app.local_entrypoint()

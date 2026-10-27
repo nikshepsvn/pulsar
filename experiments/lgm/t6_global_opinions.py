@@ -24,8 +24,10 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from common import DATA, rng, save
 
 MODEL = os.environ.get("LGM_MODEL", "Qwen/Qwen3.5-4B")
-COUNTRIES, LR = 20, 2e-4
+COUNTRIES, LR = 20, float(os.environ.get("LGM_LR", 2e-4))
 TRAIN_N, TEST_N, BATCH = (int(os.environ.get(k, d)) for k, d in (("LGM_TRAIN_N", 6000), ("LGM_TEST_N", 2000), ("LGM_BATCH", 8)))
+# LFM3 ships its architecture as code in its repo (from Liquid AI, its publisher), which transformers must run.
+REMOTE_CODE = MODEL.startswith("LiquidAI/")
 DTYPE = torch.bfloat16 if os.environ.get("LGM_BF16") else torch.float32
 LETTERS = "ABCDEFGHIJ"
 DEVICE = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
@@ -129,7 +131,7 @@ def load_model():
     """Qwen3.5 ships as an image-text model; its text stack loads as a causal LM where supported."""
     from transformers import AutoModelForImageTextToText
     try:
-        return AutoModelForCausalLM.from_pretrained(MODEL, dtype=DTYPE)
+        return AutoModelForCausalLM.from_pretrained(MODEL, dtype=DTYPE, trust_remote_code=REMOTE_CODE)
     except (ValueError, KeyError):
         return AutoModelForImageTextToText.from_pretrained(MODEL, dtype=DTYPE)
 
