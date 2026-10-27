@@ -1,0 +1,99 @@
+{
+  "dataset": "PRISM",
+  "taste_dims": 16,
+  "reg_w": 0.3,
+  "pairs": 57907,
+  "train_people": 1115,
+  "seen_people_heldout": {
+    "0.001": {
+      "shared": 0.5941,
+      "personal": 0.5477
+    },
+    "0.03": {
+      "shared": 0.6025,
+      "personal": 0.5899
+    },
+    "0.3": {
+      "shared": 0.6014,
+      "personal": 0.6019
+    },
+    "3.0": {
+      "shared": 0.6015,
+      "personal": 0.6015
+    }
+  },
+  "person": {
+    "people": 202,
+    "accuracy": {
+      "demographics": 0.6046,
+      "everyone": 0.6052,
+      "vector k=10": 0.5969,
+      "vector k=10 +demo": 0.5967,
+      "vector k=2": 0.6061,
+      "vector k=2 +demo": 0.6063,
+      "vector k=5": 0.6016,
+      "vector k=5 +demo": 0.604
+    },
+    "by_region": {
+      "Africa": {
+        "demographics": 0.5095,
+        "everyone": 0.5296,
+        "vector k=10": 0.4565,
+        "vector k=10 +demo": 0.4565,
+        "vector k=2": 0.499,
+        "vector k=2 +demo": 0.509,
+        "vector k=5": 0.4818,
+        "vector k=5 +demo": 0.5061,
+        "people": 10
+      },
+      "Americas": {
+        "demographics": 0.617,
+        "everyone": 0.6157,
+        "vector k=10": 0.6118,
+        "vector k=10 +demo": 0.6121,
+        "vector k=2": 0.6122,
+        "vector k=2 +demo": 0.6138,
+        "vector k=5": 0.6165,
+        "vector k=5 +demo": 0.6171,
+        "people": 73
+      },
+      "Asia": {
+        "demographics": 0.6577,
+        "everyone": 0.6593,
+        "vector k=10": 0.6667,
+        "vector k=10 +demo": 0.665,
+        "vector k=2": 0.6682,
+        "vector k=2 +demo": 0.6682,
+        "vector k=5": 0.6646,
+        "vector k=5 +demo": 0.6692,
+        "people": 19
+      },
+      "Europe": {
+        "demographics": 0.6024,
+        "everyone": 0.6023,
+        "vector k=10": 0.5957,
+        "vector k=10 +demo": 0.5955,
+        "vector k=2": 0.6083,
+        "vector k=2 +demo": 0.607,
+        "vector k=5": 0.5982,
+        "vector k=5 +demo": 0.5991,
+        "people": 86
+      },
+      "Oceania": {
+        "demographics": 0.5498,
+        "everyone": 0.5498,
+        "vector k=10": 0.532,
+        "vector k=10 +demo": 0.532,
+        "vector k=2": 0.5529,
+        "vector k=2 +demo": 0.5484,
+        "vector k=5": 0.5451,
+        "vector k=5 +demo": 0.5476,
+        "people": 14
+      }
+    }
+  },
+  "privacy": {
+    "people": 198,
+    "gender_auc_from_vector": 0.5891836734693877
+  }
+}

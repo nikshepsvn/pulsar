@@ -1,0 +1,223 @@
+{
+  "dataset": "MovieLens-1M",
+  "rank": 16,
+  "folds": 5,
+  "people_total": 6040,
+  "person": {
+    "people": 3938,
+    "by_model": {
+      "demographics": {
+        "rmse": 0.9571,
+        "pair_acc": 0.7071
+      },
+      "everyone": {
+        "rmse": 0.9673,
+        "pair_acc": 0.6993
+      },
+      "vector k=10": {
+        "rmse": 0.9087,
+        "pair_acc": 0.7081
+      },
+      "vector k=10 +demo": {
+        "rmse": 0.9028,
+        "pair_acc": 0.714
+      },
+      "vector k=20": {
+        "rmse": 0.8908,
+        "pair_acc": 0.7151
+      },
+      "vector k=20 +demo": {
+        "rmse": 0.8867,
+        "pair_acc": 0.7188
+      },
+      "vector k=40": {
+        "rmse": 0.8738,
+        "pair_acc": 0.7247
+      },
+      "vector k=40 +demo": {
+        "rmse": 0.8715,
+        "pair_acc": 0.7262
+      },
+      "vector k=5": {
+        "rmse": 0.9265,
+        "pair_acc": 0.7042
+      },
+      "vector k=5 +demo": {
+        "rmse": 0.9191,
+        "pair_acc": 0.7105
+      }
+    }
+  },
+  "room": {
+    "demographic": {
+      "questions": 768,
+      "rooms": 4,
+      "median_room_size": 27.0,
+      "mae": {
+        "everyone": 0.1182,
+        "demographics": 0.1024,
+        "vectors k=20": 0.0972
+      },
+      "vectors_minus_demographics_mae_ci95": [
+        -0.0071,
+        -0.0034
+      ],
+      "mae_contested": {
+        "everyone": 0.0752,
+        "demographics": 0.0646,
+        "vectors k=20": 0.0603
+      },
+      "contested_questions": 255,
+      "vectors_closer_share": 0.5729,
+      "by_room": {
+        "F 25-34": {
+          "err_d": 0.1425,
+          "err_v": 0.1554
+        },
+        "M 18-24": {
+          "err_d": 0.1046,
+          "err_v": 0.1007
+        },
+        "M 25-34": {
+          "err_d": 0.0994,
+          "err_v": 0.0932
+        },
+        "M 35-44": {
+          "err_d": 0.1197,
+          "err_v": 0.1188
+        }
+      }
+    },
+    "taste": {
+      "questions": 421,
+      "rooms": 5,
+      "median_room_size": 23.0,
+      "mae": {
+        "everyone": 0.1342,
+        "demographics": 0.1296,
+        "vectors k=20": 0.1158
+      },
+      "vectors_minus_demographics_mae_ci95": [
+        -0.0172,
+        -0.0105
+      ],
+      "mae_contested": {
+        "everyone": 0.0833,
+        "demographics": 0.0796,
+        "vectors k=20": 0.0698
+      },
+      "contested_questions": 126,
+      "vectors_closer_share": 0.6318,
+      "by_room": {
+        "Documentary fans": {
+          "err_d": 0.1509,
+          "err_v": 0.1268
+        },
+        "Film-Noir fans": {
+          "err_d": 0.1582,
+          "err_v": 0.1289
+        },
+        "Musical fans": {
+          "err_d": 0.1131,
+          "err_v": 0.1025
+        },
+        "Romance fans": {
+          "err_d": 0.1118,
+          "err_v": 0.1098
+        },
+        "War fans": {
+          "err_d": 0.1148,
+          "err_v": 0.1096
+        }
+      }
+    },
+    "examples": [
+      {
+        "room": "M 25-34",
+        "kind": "demographic",
+        "n": 31,
+        "truth": 0.323,
+        "everyone": 0.688,
+        "demographics": 0.666,
+        "vectors k=20": 0.621,
+        "fold": 0
+      },
+      {
+        "room": "M 25-34",
+        "kind": "demographic",
+        "n": 39,
+        "truth": 0.154,
+        "everyone": 0.309,
+        "demographics": 0.266,
+        "vectors k=20": 0.241,
+        "fold": 2
+      },
+      {
+        "room": "M 25-34",
+        "kind": "demographic",
+        "n": 39,
+        "truth": 0.538,
+        "everyone": 0.474,
+        "demographics": 0.475,
+        "vectors k=20": 0.502,
+        "fold": 0
+      },
+      {
+        "room": "M 25-34",
+        "kind": "demographic",
+        "n": 31,
+        "truth": 0.452,
+        "everyone": 0.412,
+        "demographics": 0.44,
+        "vectors k=20": 0.432,
+        "fold": 3
+      },
+      {
+        "room": "Documentary fans",
+        "kind": "taste",
+        "n": 23,
+        "truth": 0.783,
+        "everyone": 0.624,
+        "demographics": 0.638,
+        "vectors k=20": 0.625,
+        "fold": 3
+      },
+      {
+        "room": "War fans",
+        "kind": "taste",
+        "n": 24,
+        "truth": 0.083,
+        "everyone": 0.307,
+        "demographics": 0.308,
+        "vectors k=20": 0.306,
+        "fold": 2
+      },
+      {
+        "room": "War fans",
+        "kind": "taste",
+        "n": 20,
+        "truth": 0.55,
+        "everyone": 0.451,
+        "demographics": 0.447,
+        "vectors k=20": 0.454,
+        "fold": 3
+      },
+      {
+        "room": "Musical fans",
+        "kind": "taste",
+        "n": 34,
+        "truth": 0.471,
+        "everyone": 0.517,
+        "demographics": 0.517,
+        "vectors k=20": 0.489,
+        "fold": 3
+      }
+    ]
+  },
+  "privacy": {
+    "people": 661,
+    "gender_auc_from_vector": 0.752038456857734,
+    "reidentify_top1_of_100": 0.10892586989409984,
+    "chance_top1": 0.01
+  }
+}

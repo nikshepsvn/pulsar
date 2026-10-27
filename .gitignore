@@ -10,3 +10,5 @@
 /paper/whitepaper.html
 /site/assets/*
 !/site/assets/credits.json
+/experiments/lgm/.venv/
+__pycache__/
