@@ -63,12 +63,17 @@ def main() -> None:
     args.add_argument("--models", default=DEFAULT)
     args.add_argument("--sources", default="norms,opinions,taste")
     args.add_argument("--out", default="t13_openrouter")
+    args.add_argument("--new-domains", action="store_true", help="score test 15's new-domain held-out rows instead")
     a = args.parse_args()
     models = a.models.split(",")
-    df = pd.read_json(t10.ROWS, lines=True)
-    df["dist"] = df.dist.apply(np.asarray)
-    _, test = t10.split(df)
-    test = test[test.source.isin(a.sources.split(","))]
+    if a.new_domains:
+        import t15_scale
+        test = t15_scale.load(str(t10.ROWS), str(t10.ROWS.with_name("rows_v2.jsonl")))[2]
+    else:
+        df = pd.read_json(t10.ROWS, lines=True)
+        df["dist"] = df.dist.apply(np.asarray)
+        _, test = t10.split(df)
+        test = test[test.source.isin(a.sources.split(","))]
     print(save(a.out, {m: run_model(m, test) for m in models}))
 
 

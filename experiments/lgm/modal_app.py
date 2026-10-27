@@ -21,9 +21,11 @@ image = (
     .pip_install("torch==2.8.0", "transformers==5.21.0", "peft", "accelerate", "sentence-transformers",
                  "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
-    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier")
+    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
                     "/root/general_rows.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v2.jsonl"),
+                    "/root/general_rows_v2.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -72,6 +74,31 @@ def frontier_job(model_name: str) -> dict:
     result = {"model": model_name, "scores": importlib.reload(t12_frontier).run(model_name, "/root/general_rows.jsonl")}
     cache.commit()
     return result
+
+
+def _scale(model_name: str, batch: int) -> dict:
+    os.environ.update({"LGM_MODEL": model_name, "LGM_BF16": "1", "LGM_BATCH": str(batch)})
+    import importlib
+    import t6_global_opinions
+    import t10_general
+    import t15_scale
+    for m in (t6_global_opinions, t10_general):
+        importlib.reload(m)
+    result = importlib.reload(t15_scale).run("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl")
+    cache.commit()
+    return result
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=4 * 3600)
+def scale_small(model_name: str) -> dict:
+    """Test 15 on a small model (fits an H100)."""
+    return _scale(model_name, 8)
+
+
+@app.function(image=image, gpu="H200", volumes={"/cache": cache}, timeout=6 * 3600)
+def scale_large(model_name: str) -> dict:
+    """Test 15 on a 27B model: an H200 for its 141 GB."""
+    return _scale(model_name, 4)
 
 
 @app.function(image=image, gpu="L4", volumes={"/cache": cache}, timeout=3600, max_containers=40)
@@ -210,6 +237,12 @@ def run_frontier(models: str = "Qwen/Qwen3.6-27B,Qwen/Qwen3.8-27B", out: str = "
         done[r["model"]] = r["scores"]
         save_result(out, done)
         print(r["model"], r["scores"], flush=True)
+
+
+@app.local_entrypoint()
+def run_scale(model: str = "Qwen/Qwen3.5-4B", large: bool = False) -> None:
+    job = scale_large if large else scale_small
+    save_result(f"t15_scale_{model.split('/')[-1].lower()}", job.remote(model))
 
 
 @app.local_entrypoint()

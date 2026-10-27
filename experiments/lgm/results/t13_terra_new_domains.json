@@ -1,0 +1,22 @@
+{
+  "openai/gpt-6.1-terra": {
+    "decisions": {
+      "percent": {
+        "one_minus_jsd": 0.9634,
+        "country_split_corr": 0.18,
+        "questions_with_split": 9
+      },
+      "percent_unparsed": 0,
+      "rows": 168
+    },
+    "replies": {
+      "percent": {
+        "one_minus_jsd": 0.7744,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      },
+      "percent_unparsed": 0,
+      "rows": 500
+    }
+  }
+}
