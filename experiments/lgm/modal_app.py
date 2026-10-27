@@ -21,7 +21,9 @@ image = (
     .pip_install("torch==2.8.0", "transformers==5.21.0", "peft", "accelerate", "sentence-transformers",
                  "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
-    .add_local_python_source("common", "t6_global_opinions")
+    .add_local_python_source("common", "t6_global_opinions", "t10_general")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
+                    "/root/general_rows.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -40,6 +42,19 @@ def opinions(model: str, train_n: int, test_n: int) -> dict:
     importlib.reload(common)
     t6 = importlib.reload(t6_global_opinions)
     result = t6.run()
+    cache.commit()
+    return result
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=2 * 3600)
+def general_job(mode: str) -> dict:
+    """Test 10: one run of prompted / specialist / transfer / general on Qwen3.5-4B."""
+    os.environ.update({"LGM_MODEL": "Qwen/Qwen3.5-4B", "LGM_BF16": "1", "LGM_TRAIN_N": "8000", "LGM_BATCH": "8"})
+    import importlib
+    import t6_global_opinions
+    import t10_general
+    importlib.reload(t6_global_opinions)
+    result = {"mode": mode, "scores": importlib.reload(t10_general).run(mode, "/root/general_rows.jsonl")}
     cache.commit()
     return result
 
@@ -155,6 +170,19 @@ def smoke() -> None:
 @app.local_entrypoint()
 def run_opinions(model: str = "Qwen/Qwen3.5-9B") -> None:
     save_result(f"t6_global_opinions_{model.split('-')[-1].lower()}", opinions.remote(model, 6000, 2000))
+
+
+@app.local_entrypoint()
+def run_general() -> None:
+    modes = ["prompted"] + [f"{k}:{s}" for k in ("specialist", "transfer") for s in ("opinions", "norms", "taste")] + ["general"]
+    done = {}
+    for r in general_job.map(modes, order_outputs=False, return_exceptions=True):
+        if isinstance(r, Exception):
+            print("run failed:", r)
+            continue
+        done[r["mode"]] = r["scores"]
+        save_result("t10_general", done)
+        print(r["mode"], r["scores"], flush=True)
 
 
 @app.local_entrypoint()

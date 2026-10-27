@@ -1,0 +1,225 @@
+{
+  "dataset": "Twin-2K-500",
+  "people_tested": 411,
+  "questions": 540,
+  "questions_per_domain": {
+    "personality": 255,
+    "economic": 176,
+    "cognitive": 49,
+    "buying": 40,
+    "heuristics": 20
+  },
+  "metric": "% less squared error than everyone's average, on z-scored answers",
+  "average_over_pairs": {
+    "answer style only": -6.6,
+    "demographics": 1.9,
+    "learned mapping from other domain": 1.1,
+    "other-domain vector, style removed": -3.9,
+    "vector from other domain": -7.0,
+    "vector in-domain k=20": 14.1
+  },
+  "by_target": {
+    "buying": {
+      "answer style only": -7.6,
+      "demographics": 1.7,
+      "learned mapping from other domain": 1.0,
+      "other-domain vector, style removed": -1.6,
+      "vector from other domain": -5.6,
+      "vector in-domain k=20": 5.8
+    },
+    "cognitive": {
+      "answer style only": -6.7,
+      "demographics": 1.2,
+      "learned mapping from other domain": 0.9,
+      "other-domain vector, style removed": -0.6,
+      "vector from other domain": -4.2,
+      "vector in-domain k=20": 3.2
+    },
+    "economic": {
+      "answer style only": -6.0,
+      "demographics": -0.4,
+      "learned mapping from other domain": 1.2,
+      "other-domain vector, style removed": -9.2,
+      "vector from other domain": -11.3,
+      "vector in-domain k=20": 31.1
+    },
+    "heuristics": {
+      "answer style only": -5.1,
+      "demographics": 2.8,
+      "learned mapping from other domain": 1.6,
+      "other-domain vector, style removed": -2.1,
+      "vector from other domain": -4.3,
+      "vector in-domain k=20": 14.2
+    },
+    "personality": {
+      "answer style only": -7.6,
+      "demographics": 4.2,
+      "learned mapping from other domain": 1.0,
+      "other-domain vector, style removed": -5.9,
+      "vector from other domain": -9.4,
+      "vector in-domain k=20": 16.2
+    }
+  },
+  "pairs": {
+    "buying -> cognitive": {
+      "answer style only": -8.1,
+      "demographics": 0.9,
+      "learned mapping from other domain": -0.1,
+      "other-domain vector, style removed": -0.3,
+      "vector from other domain": -4.1,
+      "vector in-domain k=20": 3.2
+    },
+    "buying -> economic": {
+      "answer style only": -10.3,
+      "demographics": -0.4,
+      "learned mapping from other domain": 0.8,
+      "other-domain vector, style removed": -4.4,
+      "vector from other domain": -7.6,
+      "vector in-domain k=20": 32.0
+    },
+    "buying -> heuristics": {
+      "answer style only": -10.9,
+      "demographics": 2.9,
+      "learned mapping from other domain": -0.5,
+      "other-domain vector, style removed": -2.2,
+      "vector from other domain": -5.6,
+      "vector in-domain k=20": 14.9
+    },
+    "buying -> personality": {
+      "answer style only": -12.9,
+      "demographics": 4.2,
+      "learned mapping from other domain": 0.3,
+      "other-domain vector, style removed": -2.5,
+      "vector from other domain": -6.0,
+      "vector in-domain k=20": 16.7
+    },
+    "cognitive -> buying": {
+      "answer style only": -1.6,
+      "demographics": 1.5,
+      "learned mapping from other domain": 0.1,
+      "other-domain vector, style removed": -0.7,
+      "vector from other domain": -2.2,
+      "vector in-domain k=20": 5.9
+    },
+    "cognitive -> economic": {
+      "answer style only": -1.9,
+      "demographics": -0.3,
+      "learned mapping from other domain": 1.1,
+      "other-domain vector, style removed": -5.9,
+      "vector from other domain": -6.7,
+      "vector in-domain k=20": 31.1
+    },
+    "cognitive -> heuristics": {
+      "answer style only": -3.5,
+      "demographics": 2.7,
+      "learned mapping from other domain": 0.9,
+      "other-domain vector, style removed": -1.7,
+      "vector from other domain": -4.7,
+      "vector in-domain k=20": 14.2
+    },
+    "cognitive -> personality": {
+      "answer style only": -3.5,
+      "demographics": 4.2,
+      "learned mapping from other domain": 1.0,
+      "other-domain vector, style removed": -5.7,
+      "vector from other domain": -8.2,
+      "vector in-domain k=20": 16.2
+    },
+    "economic -> buying": {
+      "answer style only": -8.7,
+      "demographics": 1.5,
+      "learned mapping from other domain": 0.7,
+      "other-domain vector, style removed": -4.2,
+      "vector from other domain": -7.6,
+      "vector in-domain k=20": 5.7
+    },
+    "economic -> cognitive": {
+      "answer style only": -5.5,
+      "demographics": 1.3,
+      "learned mapping from other domain": 1.1,
+      "other-domain vector, style removed": -2.7,
+      "vector from other domain": -5.7,
+      "vector in-domain k=20": 3.2
+    },
+    "economic -> heuristics": {
+      "answer style only": -6.3,
+      "demographics": 2.3,
+      "learned mapping from other domain": 0.4,
+      "other-domain vector, style removed": -5.4,
+      "vector from other domain": -9.0,
+      "vector in-domain k=20": 12.6
+    },
+    "economic -> personality": {
+      "answer style only": -7.9,
+      "demographics": 4.2,
+      "learned mapping from other domain": 1.2,
+      "other-domain vector, style removed": -12.1,
+      "vector from other domain": -16.6,
+      "vector in-domain k=20": 16.7
+    },
+    "heuristics -> buying": {
+      "answer style only": -11.4,
+      "demographics": 1.7,
+      "learned mapping from other domain": 0.4,
+      "other-domain vector, style removed": -0.2,
+      "vector from other domain": -9.7,
+      "vector in-domain k=20": 5.6
+    },
+    "heuristics -> cognitive": {
+      "answer style only": -8.7,
+      "demographics": 1.3,
+      "learned mapping from other domain": 0.5,
+      "other-domain vector, style removed": -0.0,
+      "vector from other domain": -6.1,
+      "vector in-domain k=20": 3.5
+    },
+    "heuristics -> economic": {
+      "answer style only": -7.2,
+      "demographics": -0.4,
+      "learned mapping from other domain": 0.5,
+      "other-domain vector, style removed": -4.2,
+      "vector from other domain": -6.9,
+      "vector in-domain k=20": 31.5
+    },
+    "heuristics -> personality": {
+      "answer style only": -5.9,
+      "demographics": 4.2,
+      "learned mapping from other domain": 1.5,
+      "other-domain vector, style removed": -3.1,
+      "vector from other domain": -6.6,
+      "vector in-domain k=20": 15.3
+    },
+    "personality -> buying": {
+      "answer style only": -8.7,
+      "demographics": 2.2,
+      "learned mapping from other domain": 2.7,
+      "other-domain vector, style removed": -1.3,
+      "vector from other domain": -2.9,
+      "vector in-domain k=20": 5.9
+    },
+    "personality -> cognitive": {
+      "answer style only": -4.6,
+      "demographics": 1.1,
+      "learned mapping from other domain": 2.0,
+      "other-domain vector, style removed": 0.4,
+      "vector from other domain": -0.8,
+      "vector in-domain k=20": 2.8
+    },
+    "personality -> economic": {
+      "answer style only": -4.6,
+      "demographics": -0.4,
+      "learned mapping from other domain": 2.6,
+      "other-domain vector, style removed": -22.1,
+      "vector from other domain": -24.0,
+      "vector in-domain k=20": 29.7
+    },
+    "personality -> heuristics": {
+      "answer style only": 0.2,
+      "demographics": 3.3,
+      "learned mapping from other domain": 5.7,
+      "other-domain vector, style removed": 1.1,
+      "vector from other domain": 2.0,
+      "vector in-domain k=20": 15.3
+    }
+  }
+}

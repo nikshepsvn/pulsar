@@ -1,0 +1,33 @@
+{
+  "prompted": {
+    "norms": {
+      "one_minus_jsd": 0.9494,
+      "country_split_corr": -0.0325,
+      "questions_with_split": 68
+    },
+    "opinions": {
+      "one_minus_jsd": 0.864,
+      "country_split_corr": -0.0172,
+      "questions_with_split": 24
+    },
+    "taste": {
+      "one_minus_jsd": 0.9224,
+      "country_split_corr": 0.1602,
+      "questions_with_split": 1
+    }
+  },
+  "specialist:taste": {
+    "taste": {
+      "one_minus_jsd": 0.9783,
+      "country_split_corr": 0.8412,
+      "questions_with_split": 1
+    }
+  },
+  "specialist:opinions": {
+    "opinions": {
+      "one_minus_jsd": 0.937,
+      "country_split_corr": 0.3252,
+      "questions_with_split": 25
+    }
+  }
+}
