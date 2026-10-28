@@ -1,0 +1,152 @@
+{
+  "base-4b": {
+    "name": "base-4b",
+    "model": "Qwen/Qwen3.5-4B-Base",
+    "adapter": null,
+    "miss": 12.702,
+    "miss_by_trait": {
+      "age": 11.704,
+      "education": 13.906,
+      "ideology": 14.622,
+      "income": 11.615,
+      "party": 13.454,
+      "race": 13.313,
+      "region": 12.44,
+      "religion": 10.827,
+      "sex": 12.317
+    },
+    "who_disagrees": 0.192,
+    "who_disagrees_by_trait": {
+      "age": 0.188,
+      "education": 0.167,
+      "ideology": 0.395,
+      "income": 0.156,
+      "party": 0.347,
+      "race": 0.132,
+      "region": 0.199,
+      "religion": -0.048
+    },
+    "rooms": 11090,
+    "questions": 300
+  },
+  "morning-d-4b": {
+    "name": "morning-d-4b",
+    "model": "Qwen/Qwen3.5-4B-Base",
+    "adapter": "/cache/adapters/qwen3.5-4b-base-fix-us-norms/final",
+    "miss": 2.712,
+    "miss_by_trait": {
+      "age": 2.677,
+      "education": 2.655,
+      "ideology": 2.991,
+      "income": 2.6,
+      "party": 2.838,
+      "race": 2.619,
+      "region": 2.461,
+      "religion": 2.96,
+      "sex": 2.373
+    },
+    "who_disagrees": 0.256,
+    "who_disagrees_by_trait": {
+      "age": 0.242,
+      "education": 0.159,
+      "ideology": 0.441,
+      "income": 0.205,
+      "party": 0.386,
+      "race": 0.161,
+      "region": 0.299,
+      "religion": 0.145
+    },
+    "rooms": 11090,
+    "questions": 300
+  },
+  "base-9b": {
+    "name": "base-9b",
+    "model": "Qwen/Qwen3.5-9B-Base",
+    "adapter": null,
+    "miss": 12.524,
+    "miss_by_trait": {
+      "age": 11.919,
+      "education": 13.248,
+      "ideology": 13.954,
+      "income": 11.161,
+      "party": 13.595,
+      "race": 12.788,
+      "region": 11.628,
+      "religion": 12.147,
+      "sex": 12.243
+    },
+    "who_disagrees": 0.22,
+    "who_disagrees_by_trait": {
+      "age": 0.171,
+      "education": 0.172,
+      "ideology": 0.452,
+      "income": 0.199,
+      "party": 0.438,
+      "race": 0.176,
+      "region": 0.176,
+      "religion": -0.024
+    },
+    "rooms": 11090,
+    "questions": 300
+  },
+  "lgm-1-4b": {
+    "name": "lgm-1-4b",
+    "model": "Qwen/Qwen3.5-4B-Base",
+    "adapter": "/cache/adapters/qwen3.5-4b-base-t18-mix-b-seed1/chosen",
+    "miss": 2.76,
+    "miss_by_trait": {
+      "age": 2.636,
+      "education": 2.652,
+      "ideology": 3.356,
+      "income": 2.618,
+      "party": 3.013,
+      "race": 2.509,
+      "region": 2.401,
+      "religion": 2.998,
+      "sex": 2.341
+    },
+    "who_disagrees": 0.246,
+    "who_disagrees_by_trait": {
+      "age": 0.228,
+      "education": 0.131,
+      "ideology": 0.433,
+      "income": 0.194,
+      "party": 0.422,
+      "race": 0.233,
+      "region": 0.238,
+      "religion": 0.104
+    },
+    "rooms": 11090,
+    "questions": 300
+  },
+  "lgm-1-9b": {
+    "name": "lgm-1-9b",
+    "model": "Qwen/Qwen3.5-9B-Base",
+    "adapter": "/cache/adapters/qwen3.5-9b-base-t18-mix-b-9b/chosen",
+    "miss": 2.321,
+    "miss_by_trait": {
+      "age": 2.234,
+      "education": 2.303,
+      "ideology": 2.557,
+      "income": 2.249,
+      "party": 2.517,
+      "race": 2.129,
+      "region": 2.092,
+      "religion": 2.557,
+      "sex": 2.029
+    },
+    "who_disagrees": 0.309,
+    "who_disagrees_by_trait": {
+      "age": 0.307,
+      "education": 0.209,
+      "ideology": 0.515,
+      "income": 0.258,
+      "party": 0.455,
+      "race": 0.322,
+      "region": 0.234,
+      "religion": 0.176
+    },
+    "rooms": 11090,
+    "questions": 300
+  }
+}

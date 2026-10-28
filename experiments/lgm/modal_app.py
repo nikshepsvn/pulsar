@@ -22,7 +22,7 @@ image = (
                  "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
     .pip_install("unsloth")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
-    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale")
+    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale", "t22_opinionqa")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
                     "/root/general_rows.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v2.jsonl"),
@@ -31,6 +31,8 @@ image = (
                     "/root/norms990_locale.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v3.jsonl"),
                     "/root/general_rows_v3.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "opinionqa" / "rooms.jsonl"),
+                    "/root/opinionqa_rooms.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -391,6 +393,41 @@ def run_final(smoke: bool = False) -> None:
             print(f"SMOKE OK {result['variant']} chosen={result.get('selection')}", flush=True)
         else:
             save_result(f"t21_{result['variant']}", result)
+
+
+# Test 22: OpinionQA rooms (Pew ATP, never trained on) for the candidates, the morning's model and untuned bases.
+BENCH = {
+    "lgm-1-9b": ("Qwen/Qwen3.5-9B-Base", "/cache/adapters/qwen3.5-9b-base-t18-mix-b-9b/chosen", "64"),
+    "lgm-1-4b": ("Qwen/Qwen3.5-4B-Base", "/cache/adapters/qwen3.5-4b-base-t18-mix-b-seed1/chosen", "64"),
+    "morning-d-4b": ("Qwen/Qwen3.5-4B-Base", "/cache/adapters/qwen3.5-4b-base-fix-us-norms/final", "16"),
+    "base-9b": ("Qwen/Qwen3.5-9B-Base", None, "16"),
+    "base-4b": ("Qwen/Qwen3.5-4B-Base", None, "16"),
+}
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3600)
+def bench_job(name: str) -> dict:
+    model_name, adapter, rank = BENCH[name]
+    os.environ.update({"LGM_MODEL": model_name, "LGM_BF16": "1", "LGM_UNSLOTH": "1", "LGM_RANK": rank})
+    import importlib
+    import t6_global_opinions
+    import t15_scale
+    import t22_opinionqa
+    for m in (t6_global_opinions, t15_scale):
+        importlib.reload(m)
+    return {"name": name, **importlib.reload(t22_opinionqa).run("/root/opinionqa_rooms.jsonl", adapter)}
+
+
+@app.local_entrypoint()
+def run_bench(names: str = ",".join(BENCH)) -> None:
+    done = {}
+    for r in bench_job.map(names.split(","), order_outputs=False, return_exceptions=True):
+        if isinstance(r, Exception):
+            print(f"FAILED: {r!r}"[:600], flush=True)
+            continue
+        done[r["name"]] = r
+        save_result("t22_opinionqa", done)
+        print(r["name"], {k: r[k] for k in ("miss", "who_disagrees", "rooms")}, flush=True)
 
 
 @app.local_entrypoint()
