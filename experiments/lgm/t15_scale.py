@@ -452,6 +452,33 @@ def simulate(model, tok, ids, bench: pd.DataFrame, direct: list[np.ndarray]) -> 
             "blend": score_with(sub, [(a + direct[i]) / 2 for a, i in zip(simulated, keep)])}
 
 
+def people_curve(rows_v1: str, rows_v2: str, rows_locale: str, rows_v3: str, save_dir: str) -> dict:
+    """Test 24: score every saved checkpoint the way a people model is used (each benchmark room simulated
+    from its members), since the checkpoints were picked on direct room prompts during training."""
+    import glob
+    from transformers import AutoTokenizer
+    import t6_global_opinions as t6
+    t6.prompt = prompt
+    _, frozen, new, _ = load(rows_v1, rows_v2, rows_locale, rows_v3)
+    bench = pd.concat([frozen.assign(source="frozen:" + frozen.source), new.assign(source="new:" + new.source)]).reset_index(drop=True)
+    tok = AutoTokenizer.from_pretrained(t6.MODEL)
+    tok.padding_side = "left"
+    ids = t6.letter_ids(tok)
+    model, trainer = load_for_training()
+    model = add_lora(model, trainer)
+    steps = sorted(int(d.rsplit("-", 1)[1]) for d in glob.glob(f"{save_dir}/step-*"))
+    out = {}
+    for step in steps:
+        load_adapter(model, f"{save_dir}/step-{step}")
+        model.eval()
+        direct = probs(model, tok, ids, bench)
+        out[step] = simulate(model, tok, ids, bench, direct)
+        sim = {k: {m: round(100 * (1 - out[step][m][k]["one_minus_jsd"]), 2) for m in ("direct", "simulated", "blend")}
+               for k in out[step]["direct"]}
+        print(f"[{TAG}] step {step} people (direct/simulated/blend) {sim}", flush=True)
+    return out
+
+
 def evaluate(model, tok, ids, frozen, new, val, people: bool = False) -> dict:
     bench = pd.concat([frozen.assign(source="frozen:" + frozen.source), new.assign(source="new:" + new.source)]).reset_index(drop=True)
     pb, pv = probs(model, tok, ids, bench), probs(model, tok, ids, val)

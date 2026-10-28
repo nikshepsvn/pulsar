@@ -440,6 +440,26 @@ def run_labs(variants: str = ",".join(LABS), model: str = "Qwen/Qwen3.5-4B-Base"
             save_result(f"t24_{result['variant']}", result)
 
 
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)
+def people_curve_job(variant: str, model_name: str) -> dict:
+    os.environ.update({"LGM_MODEL": model_name, "LGM_BF16": "1", "LGM_BATCH": "16", **FIXED, **MIX_B, **LABS[variant],
+                       "LGM_TAG": variant})
+    import importlib
+    import t6_global_opinions
+    import t10_general
+    import t15_scale
+    for m in (t6_global_opinions, t10_general):
+        importlib.reload(m)
+    t15 = importlib.reload(t15_scale)
+    return t15.people_curve("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl", "/root/norms990_locale.jsonl",
+                            "/root/general_rows_v3.jsonl", f"/cache/adapters/{model_name.split('/')[-1].lower()}-t18-{variant}")  # sweep_job saves under t18-
+
+
+@app.local_entrypoint()
+def run_people_curve(variant: str = "e1v2-history", model: str = "Qwen/Qwen3.5-4B-Base") -> None:
+    save_result(f"t24_{variant}_people_curve", people_curve_job.remote(variant, model))
+
+
 # Test 22: OpinionQA rooms (Pew ATP, never trained on) for the candidates, the morning's model and untuned bases.
 BENCH = {
     "lgm-1-9b": ("Qwen/Qwen3.5-9B-Base", "/cache/adapters/qwen3.5-9b-base-t18-mix-b-9b/chosen", "64"),
