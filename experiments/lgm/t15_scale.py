@@ -16,11 +16,36 @@ PER_DOMAIN = {"opinions": 8000, "norms": 6000, "taste": 5000, "replies": 4000, "
 NEW_TEST_PER_DOMAIN = 500
 
 
-TAG = os.environ.get("LGM_MODEL", "").split("/")[-1]  # prefixes log lines when several runs share one log
+TAG = os.environ.get("LGM_TAG") or os.environ.get("LGM_MODEL", "").split("/")[-1]  # prefixes log lines when several runs share one log
 SMOKE = bool(os.environ.get("LGM_SMOKE"))  # tiny sizes, to check the whole path in a few minutes
 if SMOKE:
     PER_DOMAIN = {k: 16 for k in PER_DOMAIN}
     NEW_TEST_PER_DOMAIN = 12
+
+
+# Test 17. The frozen benchmark names norms groups "US adults who are White"; rows_v2 says "White adults"
+# and shares none of its 13 group names with it, so the model never learned the names it is tested on.
+# Each training row gets one of several wordings of its group, the benchmark's among them, which also
+# teaches that differently worded descriptions of one group are the same group.
+GROUP_TEMPLATES = {
+    "race": ["{x} adults", "US adults who are {x}", "adults who are {x}", "people who are {x}"],
+    "gender": ["adults who are {x}", "US adults who are {x}", "people who are {x}"],
+    "age": ["adults in the {x} generation", "US adults in the {x} generation", "people in the {x} generation"],
+}
+
+
+def reword_group(group: str, seed: int) -> str:
+    import re
+    if m := re.fullmatch(r"adults in the (.+) generation", group):
+        kind, x = "age", m[1]
+    elif m := re.fullmatch(r"adults who are (.+)", group):
+        kind, x = "gender", m[1].lower()
+    elif m := re.fullmatch(r"(.+) adults", group):
+        kind, x = "race", m[1]
+    else:
+        return group  # "adults in India", "adults in the US": countries keep their wording
+    options = GROUP_TEMPLATES[kind]
+    return options[seed % len(options)].format(x=x)
 
 
 def load(rows_v1: str, rows_v2: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -28,8 +53,18 @@ def load(rows_v1: str, rows_v2: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.Dat
     v1 = pd.read_json(rows_v1, lines=True)
     _, frozen = t10.split(v1)
     v2 = pd.read_json(rows_v2, lines=True)
+    if os.environ.get("LGM_NORMS_US_ONLY"):
+        # DICES-990's demographic groups pool raters from India and the US, so its "Asian adults" are mostly
+        # Indian raters while the benchmark's (DICES-350, US raters) are Asian Americans: same name, different
+        # people. Keep its India/US country rows, and demographic rows only from DICES-350's questions.
+        dices350 = set(v1[v1.source == "norms"].question)
+        country = v2.group.isin(["adults in India", "adults in the US"])
+        v2 = v2[(v2.source != "norms") | v2.question.isin(dices350) | country]
+    per_domain = {**PER_DOMAIN, "norms": int(os.environ.get("LGM_NORMS_N", PER_DOMAIN["norms"]))}
     train = pd.concat([v2[(v2.source == s) & (v2.split == "train")].sample(frac=1, random_state=0).head(n)
-                       for s, n in PER_DOMAIN.items()]).sample(frac=1, random_state=1)
+                       for s, n in per_domain.items()]).sample(frac=1, random_state=1)
+    if os.environ.get("LGM_GROUP_AUG"):
+        train["group"] = [reword_group(g, i) if src == "norms" else g for i, (g, src) in enumerate(zip(train.group, train.source))]
     new = pd.concat([v2[(v2.source == s) & (v2.split == "test")].sample(frac=1, random_state=2).head(NEW_TEST_PER_DOMAIN)
                      for s in ("decisions", "replies")])
     if SMOKE:
@@ -74,13 +109,15 @@ def checkpointer(save_dir, model, tok, ids, sample: pd.DataFrame, commit, starte
         if step % EVERY and step != total:
             return
         model.eval()
-        scores = {src: t6.score(part.reset_index(drop=True), t6.predict(model, tok, part.reset_index(drop=True), ids))["one_minus_jsd"]
-                  for src, part in sample.groupby("source")}
+        full = {src: t6.score(part.reset_index(drop=True), t6.predict(model, tok, part.reset_index(drop=True), ids))
+                for src, part in sample.groupby("source")}
+        scores = {src: v["one_minus_jsd"] for src, v in full.items()}
         model.train()
         point = {"step": step, "rows_seen": step * t6.BATCH, "loss": round(float(np.mean(losses[-200:])), 4),
-                 "miss": {s: round(100 * (1 - v), 2) for s, v in scores.items()}}
+                 "miss": {s: round(100 * (1 - v), 2) for s, v in scores.items()},
+                 "split": {s: v["country_split_corr"] for s, v in full.items() if s in ("norms", "opinions")}}
         curve.append(point)
-        print(f"[{TAG}] checkpoint {step}: {point['miss']}", flush=True)
+        print(f"[{TAG}] checkpoint {step}: {point['miss']} who-disagrees {point['split']}", flush=True)
         if save_dir:
             model.save_pretrained(f"{save_dir}/step-{step}")
             with open(f"{save_dir}/curve.json", "w") as f:
@@ -118,6 +155,48 @@ def add_lora(model, trainer: str):
     return get_peft_model(model, LoraConfig(task_type="CAUSAL_LM", target_modules="all-linear", **LORA))
 
 
+def question_batches(df: pd.DataFrame, size: int) -> list[pd.DataFrame]:
+    """Batches that keep a question's groups together, so the loss can see how they differ."""
+    chunks = [g.iloc[i:i + size] for _, g in df.groupby(df.source + "|" + df.question, sort=False) for i in range(0, len(g), size)]
+    order = np.random.default_rng(1).permutation(len(chunks))
+    batches, current = [], []
+    for k in order:
+        if current and sum(len(c) for c in current) + len(chunks[k]) > size:
+            batches.append(pd.concat(current))
+            current = []
+        current.append(chunks[k])
+    return batches + ([pd.concat(current)] if current else [])
+
+
+def train_grouped(model, tok, df, ids, on_step, weight: float) -> list[float]:
+    """Soft-label cross-entropy plus a who-disagrees term: for each question in the batch, the squared
+    gap between predicted and real deviations of each group from the question's mean answer."""
+    import torch
+    import t6_global_opinions as t6
+    model.train()
+    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=t6.LR)
+    batches, losses = question_batches(df, t6.BATCH), []
+    for batch in batches:
+        rows = [r for _, r in batch.iterrows()]
+        lps = t6.option_logprobs(model, tok, rows, ids)
+        targets = [torch.tensor(r.dist, dtype=lp.dtype, device=t6.DEVICE) for r, lp in zip(rows, lps)]
+        ce = torch.stack([-(t * lp).sum() for t, lp in zip(targets, lps)]).mean()
+        contrast = []
+        for _, idx in batch.reset_index(drop=True).groupby("question").groups.items():
+            if len(idx) < 2:
+                continue
+            p = torch.stack([lps[i].exp() for i in idx])
+            t = torch.stack([targets[i] for i in idx])
+            contrast.append((((p - p.mean(0)) - (t - t.mean(0))) ** 2).sum(1).mean())
+        loss = ce + weight * torch.stack(contrast).mean() if contrast else ce
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        losses.append(float(ce.detach()))
+        on_step(len(losses), len(batches), losses)
+    return losses
+
+
 def run(rows_v1: str, rows_v2: str, save_dir: str | None = None, commit=lambda: None) -> dict:
     import time
     import torch
@@ -137,7 +216,9 @@ def run(rows_v1: str, rows_v2: str, save_dir: str | None = None, commit=lambda: 
     t0 = time.time()
     print(f"[{TAG}] prompted scores done: {result['prompted']}; training {len(train)} rows", flush=True)
     hook = checkpointer(save_dir, model, tok, ids, sample_for_curve(frozen, new), commit, t0)
-    losses = t6.train(model, tok, train, ids, hook)
+    weight = float(os.environ.get("LGM_CONTRAST", 0))
+    losses = train_grouped(model, tok, train, ids, hook, weight) if weight else t6.train(model, tok, train, ids, hook)
+    result["contrast_weight"] = weight
     result["curve"] = hook.curve
     result["train_minutes"] = round((time.time() - t0) / 60, 1)
     result["loss_first_last_200"] = [round(float(np.mean(losses[:200])), 4), round(float(np.mean(losses[-200:])), 4)]

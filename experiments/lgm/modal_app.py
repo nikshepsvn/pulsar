@@ -266,6 +266,32 @@ def run_base(models: str = "LiquidAI/LFM3-1.7B-Base,Qwen/Qwen3.5-4B-Base,Qwen/Qw
             save_result(f"t16_base_{name.split('/')[-1].lower()}", result)
 
 
+# Test 17: fix the norms group names (A), plus a who-disagrees loss (B), or plus twice the norms rows (C).
+FIX_VARIANTS = {
+    "fix": {"LGM_GROUP_AUG": "1"},
+    "fix-contrast": {"LGM_GROUP_AUG": "1", "LGM_CONTRAST": "10"},
+    "fix-norms2x": {"LGM_GROUP_AUG": "1", "LGM_NORMS_N": "12000"},
+    "fix-us-norms": {"LGM_GROUP_AUG": "1", "LGM_NORMS_US_ONLY": "1"},
+}
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)
+def fix_job(variant: str, model_name: str, smoke: bool = False) -> dict:
+    return _scale(model_name, 16, smoke, variant, {**BASE_ENV, **FIX_VARIANTS[variant], "LGM_TAG": variant})
+
+
+@app.local_entrypoint()
+def run_fix(variants: str = "fix,fix-contrast,fix-norms2x", model: str = "Qwen/Qwen3.5-4B-Base", smoke: bool = False) -> None:
+    names = variants.split(",")
+    for name, result in zip(names, fix_job.starmap([(v, model, smoke) for v in names], return_exceptions=True)):
+        if isinstance(result, Exception):
+            print(f"FAILED {name}: {result!r}"[:600], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {name}", json.dumps(result["curve"], default=str)[:500], flush=True)
+        else:
+            save_result(f"t17_{name}_{model.split('/')[-1].lower()}", result)
+
+
 @app.local_entrypoint()
 def run_scale(model: str = "Qwen/Qwen3.5-4B", large: bool = False, smoke: bool = False) -> None:
     job = scale_large if large else scale_small
