@@ -1,0 +1,279 @@
+{
+  "model": "Qwen/Qwen3.5-4B-Base",
+  "trainer": "unsloth",
+  "flags": {
+    "LGM_MODEL": "Qwen/Qwen3.5-4B-Base",
+    "LGM_BF16": "1",
+    "LGM_BATCH": "16",
+    "LGM_LR": "1e-4",
+    "LGM_EVERY": "500",
+    "LGM_UNSLOTH": "1",
+    "LGM_GROUP_AUG": "1",
+    "LGM_NORMS_RELABEL": "1",
+    "LGM_NORMS_N": "12000",
+    "LGM_SCHED": "1",
+    "LGM_REBAL": "1",
+    "LGM_TAG": "relabel-sched-rebal"
+  },
+  "lr": 0.0001,
+  "batch": 16,
+  "rank": 16,
+  "train_rows": 34825,
+  "train_by_domain": {
+    "norms": 12000,
+    "opinions": 8000,
+    "replies": 7951,
+    "taste": 5000,
+    "decisions": 1874
+  },
+  "curve": [
+    {
+      "step": 500,
+      "rows_seen": 8000,
+      "loss": 0.8551,
+      "miss": {
+        "decisions": 0.72,
+        "norms": 4.42,
+        "opinions": 5.72,
+        "replies": 17.68,
+        "taste": 1.38
+      },
+      "split": {
+        "norms": 0.5375,
+        "opinions": 0.3861
+      }
+    },
+    {
+      "step": 1000,
+      "rows_seen": 16000,
+      "loss": 0.8435,
+      "miss": {
+        "decisions": 0.45,
+        "norms": 3.88,
+        "opinions": 5.18,
+        "replies": 16.68,
+        "taste": 1.03
+      },
+      "split": {
+        "norms": 0.6249,
+        "opinions": 0.3575
+      }
+    },
+    {
+      "step": 1500,
+      "rows_seen": 24000,
+      "loss": 0.8243,
+      "miss": {
+        "decisions": 0.28,
+        "norms": 3.59,
+        "opinions": 4.92,
+        "replies": 16.01,
+        "taste": 0.84
+      },
+      "split": {
+        "norms": 0.5895,
+        "opinions": 0.3271
+      }
+    },
+    {
+      "step": 2000,
+      "rows_seen": 32000,
+      "loss": 0.7955,
+      "miss": {
+        "decisions": 0.26,
+        "norms": 3.24,
+        "opinions": 4.65,
+        "replies": 16.07,
+        "taste": 0.79
+      },
+      "split": {
+        "norms": 0.595,
+        "opinions": 0.3593
+      }
+    },
+    {
+      "step": 2177,
+      "rows_seen": 34832,
+      "loss": 0.8166,
+      "miss": {
+        "decisions": 0.22,
+        "norms": 3.27,
+        "opinions": 4.65,
+        "replies": 16.03,
+        "taste": 0.79
+      },
+      "split": {
+        "norms": 0.5906,
+        "opinions": 0.3772
+      }
+    }
+  ],
+  "train_minutes": 24.6,
+  "loss_first_last_200": [
+    0.9167,
+    0.8166
+  ],
+  "last": {
+    "plain": {
+      "frozen:norms": {
+        "one_minus_jsd": 0.9704,
+        "country_split_corr": 0.0072,
+        "questions_with_split": 68
+      },
+      "frozen:opinions": {
+        "one_minus_jsd": 0.9555,
+        "country_split_corr": 0.4226,
+        "questions_with_split": 25
+      },
+      "frozen:taste": {
+        "one_minus_jsd": 0.9924,
+        "country_split_corr": 0.9207,
+        "questions_with_split": 1
+      },
+      "new:decisions": {
+        "one_minus_jsd": 0.9852,
+        "country_split_corr": 0.4997,
+        "questions_with_split": 9
+      },
+      "new:replies": {
+        "one_minus_jsd": 0.8433,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      }
+    },
+    "temperature": {
+      "opinions": 0.85,
+      "norms": 0.85,
+      "taste": 1.0,
+      "replies": 0.9,
+      "decisions": 1.55
+    },
+    "with_temperature": {
+      "frozen:norms": {
+        "one_minus_jsd": 0.966,
+        "country_split_corr": 0.0112,
+        "questions_with_split": 68
+      },
+      "frozen:opinions": {
+        "one_minus_jsd": 0.9558,
+        "country_split_corr": 0.4228,
+        "questions_with_split": 25
+      },
+      "frozen:taste": {
+        "one_minus_jsd": 0.9924,
+        "country_split_corr": 0.9207,
+        "questions_with_split": 1
+      },
+      "new:decisions": {
+        "one_minus_jsd": 0.983,
+        "country_split_corr": 0.5072,
+        "questions_with_split": 9
+      },
+      "new:replies": {
+        "one_minus_jsd": 0.8437,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      }
+    },
+    "anchored": {
+      "norms": {
+        "one_minus_jsd": 0.9706,
+        "country_split_corr": -0.0166,
+        "questions_with_split": 68
+      },
+      "opinions": {
+        "one_minus_jsd": 0.9491,
+        "country_split_corr": 0.3756,
+        "questions_with_split": 25
+      }
+    }
+  },
+  "selection": {
+    "val_miss": {
+      "step-500": 5.972,
+      "step-1000": 5.444,
+      "step-1500": 5.132,
+      "step-2000": 5.01,
+      "step-2177": 4.99,
+      "soup": 5.038
+    },
+    "chosen": "step-2177"
+  },
+  "chosen": {
+    "plain": {
+      "frozen:norms": {
+        "one_minus_jsd": 0.9704,
+        "country_split_corr": 0.0072,
+        "questions_with_split": 68
+      },
+      "frozen:opinions": {
+        "one_minus_jsd": 0.9555,
+        "country_split_corr": 0.4226,
+        "questions_with_split": 25
+      },
+      "frozen:taste": {
+        "one_minus_jsd": 0.9924,
+        "country_split_corr": 0.9207,
+        "questions_with_split": 1
+      },
+      "new:decisions": {
+        "one_minus_jsd": 0.9852,
+        "country_split_corr": 0.4997,
+        "questions_with_split": 9
+      },
+      "new:replies": {
+        "one_minus_jsd": 0.8433,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      }
+    },
+    "temperature": {
+      "opinions": 0.85,
+      "norms": 0.85,
+      "taste": 1.0,
+      "replies": 0.9,
+      "decisions": 1.55
+    },
+    "with_temperature": {
+      "frozen:norms": {
+        "one_minus_jsd": 0.966,
+        "country_split_corr": 0.0112,
+        "questions_with_split": 68
+      },
+      "frozen:opinions": {
+        "one_minus_jsd": 0.9558,
+        "country_split_corr": 0.4228,
+        "questions_with_split": 25
+      },
+      "frozen:taste": {
+        "one_minus_jsd": 0.9924,
+        "country_split_corr": 0.9207,
+        "questions_with_split": 1
+      },
+      "new:decisions": {
+        "one_minus_jsd": 0.983,
+        "country_split_corr": 0.5072,
+        "questions_with_split": 9
+      },
+      "new:replies": {
+        "one_minus_jsd": 0.8437,
+        "country_split_corr": NaN,
+        "questions_with_split": 0
+      }
+    },
+    "anchored": {
+      "norms": {
+        "one_minus_jsd": 0.9706,
+        "country_split_corr": -0.0166,
+        "questions_with_split": 68
+      },
+      "opinions": {
+        "one_minus_jsd": 0.9491,
+        "country_split_corr": 0.3756,
+        "questions_with_split": 25
+      }
+    }
+  },
+  "adapter": "/cache/adapters/qwen3.5-4b-base-t18-relabel-sched-rebal/chosen",
+  "variant": "relabel-sched-rebal"
+}
