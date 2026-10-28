@@ -22,6 +22,7 @@ NEW_TEST_PER_DOMAIN = 500
 
 
 TAG = os.environ.get("LGM_TAG") or os.environ.get("LGM_MODEL", "").split("/")[-1]  # prefixes log lines when several runs share one log
+SEED = int(os.environ.get("LGM_SEED", 0))
 SMOKE = bool(os.environ.get("LGM_SMOKE"))  # tiny sizes, to check the whole path in a few minutes
 if SMOKE:
     PER_DOMAIN = {k: 16 for k in PER_DOMAIN}
@@ -88,7 +89,7 @@ def load(rows_v1: str, rows_v2: str, rows_locale: str | None = None, rows_v3: st
                        for s, n in per_domain.items()])
     if os.environ.get("LGM_REBAL"):
         train = pd.concat([train, train[train.source == "decisions"]])  # 965 rows is all there is: show them twice
-    train = train.sample(frac=1, random_state=1)
+    train = train.sample(frac=1, random_state=1 + SEED)  # a different seed also changes the order rows are seen in
     if os.environ.get("LGM_ANCHOR"):
         train = add_anchors(train, share=0.5, seed=4)
     if os.environ.get("LGM_GROUP_AUG"):
@@ -219,7 +220,7 @@ def add_lora(model, trainer: str):
     if trainer == "unsloth":
         from unsloth import FastModel
         return FastModel.get_peft_model(model, target_modules=UNSLOTH_TARGETS, bias="none",
-                                        use_gradient_checkpointing="unsloth", random_state=0, **LORA)
+                                        use_gradient_checkpointing="unsloth", random_state=SEED, **LORA)
     from peft import LoraConfig, get_peft_model
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
@@ -361,7 +362,7 @@ def run(rows_v1: str, rows_v2: str, save_dir: str | None = None, commit=lambda: 
     import t6_global_opinions as t6
     t6.prompt = prompt
     train, frozen, new, val = load(rows_v1, rows_v2, rows_locale, rows_v3)
-    torch.manual_seed(int(os.environ.get("LGM_SEED", 0)))
+    torch.manual_seed(SEED)
     tok = AutoTokenizer.from_pretrained(t6.MODEL, trust_remote_code=t6.REMOTE_CODE)
     tok.padding_side = "left"
     ids = t6.letter_ids(tok)
@@ -381,7 +382,9 @@ def run(rows_v1: str, rows_v2: str, save_dir: str | None = None, commit=lambda: 
     result["last"] = evaluate(model, tok, ids, frozen, new, val)
     print(f"[{TAG}] last: {brief(result['last'])}", flush=True)
     if save_dir:
-        result["selection"] = choose(model, tok, ids, save_dir, [p["step"] for p in hook.curve], val)
+        # Judge checkpoints only on domains this run trained on; untrained ones reward stopping early.
+        trained = val[val.source.isin(train.source.unique())].reset_index(drop=True)
+        result["selection"] = choose(model, tok, ids, save_dir, [p["step"] for p in hook.curve], trained)
         result["chosen"] = evaluate(model, tok, ids, frozen, new, val)
         print(f"[{TAG}] chosen {result['selection']['chosen']}: {brief(result['chosen'])}", flush=True)
         model.save_pretrained(f"{save_dir}/chosen")

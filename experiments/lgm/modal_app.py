@@ -373,6 +373,26 @@ def run_data_sweep(recipe: str = "us-best", model: str = "Qwen/Qwen3.5-4B-Base",
             save_result(f"t20_{result['variant']}_{model.split('/')[-1].lower()}", result)
 
 
+# Test 21: the final candidates. Two data mixes from test 20, a second seed of each, and mix B on the 9B base.
+MIX_A = {**SWEEP["us-best"], "LGM_SCORE_V3": "1", "LGM_V3": "1"}
+MIX_B = {**MIX_A, "LGM_OPINIONS_N": "16000"}
+FINAL = [("mix-a-seed1", "Qwen/Qwen3.5-4B-Base", {**MIX_A, "LGM_SEED": "1"}),
+         ("mix-b-seed1", "Qwen/Qwen3.5-4B-Base", {**MIX_B, "LGM_SEED": "1"}),
+         ("mix-b-9b", "Qwen/Qwen3.5-9B-Base", MIX_B)]
+
+
+@app.local_entrypoint()
+def run_final(smoke: bool = False) -> None:
+    args = [(name, model, env, smoke) for name, model, env in FINAL]
+    for result in sweep_job.starmap(args, order_outputs=False, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"FAILED: {result!r}"[:800], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {result['variant']} chosen={result.get('selection')}", flush=True)
+        else:
+            save_result(f"t21_{result['variant']}", result)
+
+
 @app.local_entrypoint()
 def run_scale(model: str = "Qwen/Qwen3.5-4B", large: bool = False, smoke: bool = False) -> None:
     job = scale_large if large else scale_small
