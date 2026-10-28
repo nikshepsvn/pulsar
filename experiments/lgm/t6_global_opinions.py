@@ -97,7 +97,15 @@ def optimizer(model, total: int):
     """AdamW at a flat LR, or with LGM_SCHED: 5% linear warmup, cosine decay to zero and gradient
     clipping at 1.0, so late steps stop undoing what early ones learned."""
     params = [p for p in model.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(params, lr=LR)
+    if os.environ.get("LGM_FULL"):
+        return full_optimizer(params, total)
+    if os.environ.get("LGM_LORAPLUS"):
+        # LoRA+: B matrices learn 16x faster than A, which the LoRA+ paper finds trains faster and better.
+        named = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+        opt = torch.optim.AdamW([{"params": [p for n, p in named if "lora_B" not in n], "lr": LR},
+                                 {"params": [p for n, p in named if "lora_B" in n], "lr": LR * 16}], lr=LR)
+    else:
+        opt = torch.optim.AdamW(params, lr=LR)
     if not os.environ.get("LGM_SCHED"):
         return opt, opt.step
     import math
@@ -112,6 +120,39 @@ def optimizer(model, total: int):
     return opt, step
 
 
+def full_optimizer(params, total: int):
+    """Full fine-tune: AdamW on fp32 copies of the bf16 weights (an update of lr 1e-5 is below bf16's
+    precision for most weights), with the same warmup, cosine decay and clipping as LGM_SCHED."""
+    import math
+    masters = [p.detach().float().requires_grad_(True) for p in params]
+    opt = torch.optim.AdamW(masters, lr=LR)
+    warm = max(1, total // 20)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(s, total) / total)))
+
+    def step() -> None:
+        for p, m in zip(params, masters):
+            m.grad = None if p.grad is None else p.grad.float()
+            p.grad = None
+        torch.nn.utils.clip_grad_norm_(masters, 1.0)
+        opt.step()
+        sched.step()
+        with torch.no_grad():
+            for p, m in zip(params, masters):
+                p.copy_(m)
+    return opt, step
+
+
+def row_loss(target: torch.Tensor, logprobs: torch.Tensor) -> torch.Tensor:
+    """Soft-label cross-entropy, or with LGM_LOSS=jsd the Jensen-Shannon divergence the benchmark scores."""
+    if os.environ.get("LGM_LOSS") != "jsd":
+        return -(target * logprobs).sum()
+    p = logprobs.exp()
+    m = ((p + target) / 2).clamp_min(1e-9)
+    kl = lambda a, log_a: (a * (log_a - m.log())).sum()
+    return (kl(p, logprobs) + kl(target, target.clamp_min(1e-9).log())) / 2
+
+
 def train(model, tok, df, ids, on_step=None) -> list[float]:
     """One epoch. `on_step(step, total, losses)` runs after each step, for progress lines and checkpoints."""
     model.train()
@@ -121,7 +162,7 @@ def train(model, tok, df, ids, on_step=None) -> list[float]:
     for i in range(0, len(df), BATCH):
         rows = [r for _, r in df.iloc[i:i + BATCH].iterrows()]
         lps = option_logprobs(model, tok, rows, ids)
-        loss = torch.stack([-(torch.tensor(r.dist, dtype=lp.dtype, device=DEVICE) * lp).sum() for r, lp in zip(rows, lps)]).mean()
+        loss = torch.stack([row_loss(torch.tensor(r.dist, dtype=lp.dtype, device=DEVICE), lp) for r, lp in zip(rows, lps)]).mean()
         opt.zero_grad()
         loss.backward()
         after_backward()

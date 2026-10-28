@@ -33,6 +33,10 @@ image = (
                     "/root/general_rows_v3.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "opinionqa" / "rooms.jsonl"),
                     "/root/opinionqa_rooms.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_train.jsonl"),
+                    "/root/people_train.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_sim.jsonl"),
+                    "/root/people_sim.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -393,6 +397,40 @@ def run_final(smoke: bool = False) -> None:
             print(f"SMOKE OK {result['variant']} chosen={result.get('selection')}", flush=True)
         else:
             save_result(f"t21_{result['variant']}", result)
+
+
+# Test 24: beyond fine-tuning, one change each on test 21's mix B 4B. E8 (every weight) gets an H200 for its
+# fp32 optimizer copies and a full-fine-tune learning rate.
+LABS = {
+    "e1-people": {"LGM_PEOPLE": "1"},
+    "e2-retrieve": {"LGM_RETRIEVE": "2"},
+    "e8-full": {"LGM_FULL": "1", "LGM_LR": "1e-5"},
+    # rsLoRA (4x the scale) and LoRA+ (16x on B) stack; a quarter of the learning rate keeps it stable.
+    "e9-rslora-loraplus": {"LGM_RSLORA": "1", "LGM_LORAPLUS": "1", "LGM_LR": "2.5e-5"},
+    "e10-jsd": {"LGM_LOSS": "jsd"},
+}
+
+
+@app.function(image=image, gpu="H200", volumes={"/cache": cache}, timeout=4 * 3600)
+def lab_job_big(variant: str, model_name: str, env: dict, smoke: bool = False) -> dict:
+    result = _scale(model_name, 16, smoke, f"t24-{variant}", {**FIXED, **env, "LGM_TAG": variant})
+    return {**result, "variant": variant}
+
+
+@app.local_entrypoint()
+def run_labs(variants: str = ",".join(LABS), model: str = "Qwen/Qwen3.5-4B-Base", smoke: bool = False) -> None:
+    calls = [(lab_job_big if "LGM_FULL" in LABS[v] else sweep_job).spawn(v, model, {**MIX_B, **LABS[v]}, smoke)
+             for v in variants.split(",")]
+    for call in calls:
+        try:
+            result = call.get()
+        except Exception as e:
+            print(f"FAILED: {e!r}"[:800], flush=True)
+            continue
+        if smoke:
+            print(f"SMOKE OK {result['variant']} {json.dumps(result.get('chosen', result.get('last')), default=str)[:300]}", flush=True)
+        else:
+            save_result(f"t24_{result['variant']}", result)
 
 
 # Test 22: OpinionQA rooms (Pew ATP, never trained on) for the candidates, the morning's model and untuned bases.

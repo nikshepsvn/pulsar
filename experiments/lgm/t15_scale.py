@@ -100,12 +100,77 @@ def load(rows_v1: str, rows_v2: str, rows_locale: str | None = None, rows_v3: st
         frozen = frozen.groupby("source").head(12)
     if SMOKE:
         val = val.groupby("source").head(12)
+    if os.environ.get("LGM_PEOPLE"):
+        train = add_people(train, set(val.question))
     for d in (frozen, train, new, val):
         d["dist"] = d.dist.apply(np.asarray)
-    return train.reset_index(drop=True), frozen, new, val.reset_index(drop=True)
+    train, frozen, new, val = (d.reset_index(drop=True) for d in (train, frozen, new, val))
+    if os.environ.get("LGM_RETRIEVE"):
+        k = int(os.environ["LGM_RETRIEVE"])
+        pool = train[train.get("kind", pd.Series(index=train.index, dtype=str)) != "person"]
+        train, frozen, new, val = (add_context(d, pool, k) for d in (train, frozen, new, val))
+    return train, frozen, new, val
 
 
 VAL_PER_DOMAIN = 200
+PEOPLE_TRAIN = os.environ.get("LGM_PEOPLE_TRAIN", "/root/people_train.jsonl")
+PEOPLE_SIM = os.environ.get("LGM_PEOPLE_SIM", "/root/people_sim.jsonl")
+
+
+def add_people(train: pd.DataFrame, val_questions: set[str]) -> pd.DataFrame:
+    """Test 24 (E1): individual answers (t24_people.py) alongside the rooms, the person described in words."""
+    people = pd.read_json(PEOPLE_TRAIN, lines=True)
+    people = people[~people.question.isin(val_questions)]
+    if SMOKE:
+        people = people.groupby("source").head(16)
+    return pd.concat([train, people]).sample(frac=1, random_state=12 + SEED)
+
+
+def canon(group: str) -> str:
+    """One key per group however it is worded ("White adults", "US adults who are White", ...)."""
+    import re
+    g = group.lower().strip()
+    if m := re.fullmatch(r"(?:us )?(?:adults|people) in the (.+) generation", g):
+        return "gen:" + m[1]
+    if m := re.fullmatch(r"(?:us )?(?:adults|people) who are (.+)", g):
+        return "is:" + m[1]
+    if m := re.fullmatch(r"(.+) adults", g):
+        return "is:" + m[1]
+    return g
+
+
+def add_context(df: pd.DataFrame, pool: pd.DataFrame, k: int) -> pd.DataFrame:
+    """Test 24 (E2): for each row, the same group's real answers to the k most similar training questions
+    (TF-IDF over question and options), never the row's own question."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    text = lambda d: (d.question.astype(str) + " " + d.options.astype(str)).tolist()
+    vec = TfidfVectorizer(max_features=50000, sublinear_tf=True).fit(text(pool))
+    pool = pool.assign(_key=pool.source + "|" + pool.group.map(canon))
+    pmat = vec.transform(text(pool))
+    by_key = pool.groupby("_key").indices
+    keys = (df.source + "|" + df.group.map(canon)).tolist()
+    dmat = vec.transform(text(df))
+    letters = "ABCDEFGHIJ"
+    contexts = [None] * len(df)
+    for key, rows in pd.Series(range(len(df))).groupby(keys).groups.items():
+        cand = by_key.get(key)
+        if cand is None:
+            continue
+        sims = (dmat[list(rows)] @ pmat[cand].T).toarray()
+        for r, row_sims in zip(rows, sims):
+            same = pool.question.values[cand] == df.question.values[r]
+            if "pair" in df and isinstance(df.pair.values[r], str):
+                same |= pool.get("pair", pd.Series(dtype=str)).values[cand] == df.pair.values[r]
+            row_sims[same] = -1
+            best = [cand[j] for j in np.argsort(-row_sims)[:k] if row_sims[j] > 0]
+            lines = []
+            for j in best:
+                q = pool.iloc[j]
+                answers = ", ".join(f"{letters[i]}. {str(o)[:40]} {round(100 * float(x))}%" for i, (o, x) in enumerate(zip(q.options, q.dist)))
+                lines.append(f"- {str(q.question)[-220:]} -> {answers}")
+            if lines:
+                contexts[r] = "How this group answered similar questions:\n" + "\n".join(lines)
+    return df.assign(context=contexts)
 V3_PER_DOMAIN = {"offense": 8000, "hate": 2000, "prefs": 6000}
 
 
@@ -143,7 +208,16 @@ def add_anchors(df: pd.DataFrame, share: float, seed: int) -> pd.DataFrame:
 
 def prompt(row) -> str:
     import t10_general as t10
-    base = t10.prompt(row)
+    if row.get("kind") == "person":
+        letters = "ABCDEFGHIJ"
+        opts = "\n".join(f"{letters[i]}. {o}" for i, o in enumerate(row.options))
+        base = (f"Question put to one person, {row.group}:\n{row.question}\n\nOptions:\n{opts}\n\n"
+                "Which option did this person choose? Answer with one letter.\nAnswer:")
+    else:
+        base = t10.prompt(row)
+    context = row.get("context")
+    if isinstance(context, str):
+        base = f"{context}\n\n{base}"
     group = row.get("anchor_group")
     if not isinstance(group, str):
         return base
@@ -199,7 +273,10 @@ def checkpointer(save_dir, model, tok, ids, sample: pd.DataFrame, commit, starte
 
 
 RANK = int(os.environ.get("LGM_RANK", 16))
-LORA = dict(r=RANK, lora_alpha=2 * RANK, lora_dropout=0.05)
+RSLORA = bool(os.environ.get("LGM_RSLORA"))
+FULL = bool(os.environ.get("LGM_FULL"))  # test 24 (E8): train every weight, no LoRA
+# rsLoRA scales by alpha/sqrt(r) instead of alpha/r; alpha = r keeps rank 64 at 8x, against 2x today.
+LORA = dict(r=RANK, lora_alpha=RANK if RSLORA else 2 * RANK, lora_dropout=0.05)
 UNSLOTH_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 
@@ -209,7 +286,8 @@ def load_for_training():
     if os.environ.get("LGM_UNSLOTH"):
         try:
             from unsloth import FastModel
-            model, _ = FastModel.from_pretrained(t6.MODEL, max_seq_length=1024, load_in_4bit=False, load_in_16bit=True)
+            model, _ = FastModel.from_pretrained(t6.MODEL, max_seq_length=1024, load_in_4bit=False, load_in_16bit=True,
+                                                 full_finetuning=FULL)
             return model, "unsloth"
         except Exception as e:  # unsupported architecture: fall back rather than lose the run
             print(f"unsloth unavailable for {t6.MODEL}: {e!r}; using transformers", flush=True)
@@ -217,9 +295,12 @@ def load_for_training():
 
 
 def add_lora(model, trainer: str):
+    if FULL:
+        model.gradient_checkpointing_enable()
+        return model
     if trainer == "unsloth":
         from unsloth import FastModel
-        return FastModel.get_peft_model(model, target_modules=UNSLOTH_TARGETS, bias="none",
+        return FastModel.get_peft_model(model, target_modules=UNSLOTH_TARGETS, bias="none", use_rslora=RSLORA,
                                         use_gradient_checkpointing="unsloth", random_state=SEED, **LORA)
     from peft import LoraConfig, get_peft_model
     model.gradient_checkpointing_enable()
@@ -344,14 +425,39 @@ def choose(model, tok, ids, save_dir: str, steps: list[int], val: pd.DataFrame) 
     return {"val_miss": cands, "chosen": best}
 
 
-def evaluate(model, tok, ids, frozen, new, val) -> dict:
+def simulate(model, tok, ids, bench: pd.DataFrame, direct: list[np.ndarray]) -> dict:
+    """Test 24 (E1): each benchmark room as the average of its own members, each predicted as one person,
+    against the direct room prediction on the same rooms."""
+    sims = pd.read_json(PEOPLE_SIM, lines=True)
+    members = {(q, g): p for q, g, p in zip(sims.question, sims.group, sims.personas)}
+    keep = [i for i, (q, g) in enumerate(zip(bench.question, bench.group)) if (q, g) in members]
+    people, owner = [], []
+    for i in keep:
+        row = bench.iloc[i]
+        for persona in members[(row.question, row.group)]:
+            people.append({"kind": "person", "question": row.question, "options": row.options, "group": persona})
+            owner.append(i)
+    preds = probs(model, tok, ids, pd.DataFrame(people))
+    room = {i: [] for i in keep}
+    for i, p in zip(owner, preds):
+        room[i].append(p)
+    sub = bench.iloc[keep].reset_index(drop=True)
+    simulated = [np.mean(room[i], axis=0) for i in keep]
+    return {"simulated": score_with(sub, simulated), "direct": score_with(sub, [direct[i] for i in keep]),
+            "blend": score_with(sub, [(a + direct[i]) / 2 for a, i in zip(simulated, keep)])}
+
+
+def evaluate(model, tok, ids, frozen, new, val, people: bool = False) -> dict:
     bench = pd.concat([frozen.assign(source="frozen:" + frozen.source), new.assign(source="new:" + new.source)]).reset_index(drop=True)
     pb, pv = probs(model, tok, ids, bench), probs(model, tok, ids, val)
     temps = fit_temperature(val, pv)
     bench_temps = {f"{k}:{s}": t for s, t in temps.items() for k in ("frozen", "new")}
     anc = anchored(frozen)
-    return {"plain": score_with(bench, pb), "temperature": temps, "with_temperature": score_with(bench, pb, bench_temps),
-            "anchored": score_with(anc, probs(model, tok, ids, anc))}
+    out = {"plain": score_with(bench, pb), "temperature": temps, "with_temperature": score_with(bench, pb, bench_temps),
+           "anchored": score_with(anc, probs(model, tok, ids, anc))}
+    if people:
+        out["people"] = simulate(model, tok, ids, bench, pb)
+    return out
 
 
 def run(rows_v1: str, rows_v2: str, save_dir: str | None = None, commit=lambda: None, rows_locale: str | None = None,
@@ -373,19 +479,20 @@ def run(rows_v1: str, rows_v2: str, save_dir: str | None = None, commit=lambda: 
     model = add_lora(model, trainer)
     t0 = time.time()
     print(f"[{TAG}] training {len(train)} rows {result['train_by_domain']}", flush=True)
-    hook = checkpointer(save_dir, model, tok, ids, val, commit, t0)
+    hook = checkpointer(None if FULL else save_dir, model, tok, ids, val, commit, t0)
     weight = float(os.environ.get("LGM_CONTRAST", 0))
     losses = train_grouped(model, tok, train, ids, hook, weight) if weight else t6.train(model, tok, train, ids, hook)
     result["curve"] = hook.curve
     result["train_minutes"] = round((time.time() - t0) / 60, 1)
     result["loss_first_last_200"] = [round(float(np.mean(losses[:200])), 4), round(float(np.mean(losses[-200:])), 4)]
-    result["last"] = evaluate(model, tok, ids, frozen, new, val)
+    people = bool(os.environ.get("LGM_PEOPLE"))
+    result["last"] = evaluate(model, tok, ids, frozen, new, val, people=people and (FULL or not save_dir))
     print(f"[{TAG}] last: {brief(result['last'])}", flush=True)
-    if save_dir:
+    if save_dir and not FULL:
         # Judge checkpoints only on domains this run trained on; untrained ones reward stopping early.
         trained = val[val.source.isin(train.source.unique())].reset_index(drop=True)
         result["selection"] = choose(model, tok, ids, save_dir, [p["step"] for p in hook.curve], trained)
-        result["chosen"] = evaluate(model, tok, ids, frozen, new, val)
+        result["chosen"] = evaluate(model, tok, ids, frozen, new, val, people=people)
         print(f"[{TAG}] chosen {result['selection']['chosen']}: {brief(result['chosen'])}", flush=True)
         model.save_pretrained(f"{save_dir}/chosen")
         commit()
@@ -399,4 +506,9 @@ def brief(ev: dict) -> str:
     temp = {k.split(":")[1]: round(100 * (1 - v["one_minus_jsd"]), 2) for k, v in ev["with_temperature"].items()}
     split = {k: round(v["country_split_corr"], 3) for k, v in ev["plain"].items() if k in ("frozen:norms", "frozen:opinions")}
     anc = {k: round(v["country_split_corr"], 3) for k, v in ev["anchored"].items()}
-    return f"miss {miss} · +temp {temp} · split {split} · anchored split {anc}"
+    line = f"miss {miss} · +temp {temp} · split {split} · anchored split {anc}"
+    if "people" in ev:
+        sim = {k: {m: round(100 * (1 - ev["people"][m][k]["one_minus_jsd"]), 2) for m in ("direct", "simulated", "blend")}
+               for k in ev["people"]["direct"]}
+        line += f" · people (direct/simulated/blend) {sim}"
+    return line

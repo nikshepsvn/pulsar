@@ -33,23 +33,24 @@ def rooms(ratings: pd.DataFrame, item: str, answer: str, options: list, columns:
     return rows
 
 
-def offense() -> list[dict]:
+HATE_OPTIONS = ["Not hate speech", "Unclear", "Hate speech"]
+PREFS_OPTIONS = ["Reply A", "Reply B", "Reply C", "Reply D"]
+
+
+def offense_raters() -> tuple[pd.DataFrame, dict[str, str]]:
+    """One row per rating: the question as the model sees it, the answer index, and each rater's groups
+    (the same frame feeds the rooms here and test 24's people model)."""
     root = DATA / "d3code"
     items = pd.read_csv(root / "d3-items.csv").set_index("item_id")
     r = pd.read_csv(root / "d3-ratings.csv").merge(pd.read_csv(root / "d3-raters.csv"), on="rater_id")
-    r = r[r.rating_raw >= 0]  # -1: the rater didn't understand the text
+    r = r[r.rating_raw >= 0].copy()  # -1: the rater didn't understand the text
     r["answer"] = r.rating_raw.map({0: 0, 1: 1, 2: 1, 3: 2, 4: 2})
     r["Gender"] = r.Gender.map({"Man": "men", "Woman": "women"})
-    cols = {"Region": "adults in the {} region", "Gender": "{} worldwide", "Age": "adults aged {} worldwide"}
-    out = []
-    for row in rooms(r, "item_id", "answer", OFFENSE_OPTIONS, cols, 8):
-        text = str(items.text[row["item"]])[:600]
-        out.append({"source": "offense", "question": f"How offensive is this online comment?\n\n\"{text}\"",
-                    "options": OFFENSE_OPTIONS, **{k: row[k] for k in ("group", "dist")}})
-    return out
+    r["question"] = [f"How offensive is this online comment?\n\n\"{str(items.text[i])[:600]}\"" for i in r.item_id]
+    return r, {"Region": "adults in the {} region", "Gender": "{} worldwide", "Age": "adults aged {} worldwide"}
 
 
-def hate() -> list[dict]:
+def hate_raters() -> tuple[pd.DataFrame, dict[str, str]]:
     m = pd.read_parquet(DATA / "mhs" / "mhs.parquet")
     n = m.groupby("comment_id").size()
     m = m[m.comment_id.isin(n[n >= 200].index)].copy()
@@ -67,44 +68,58 @@ def hate() -> list[dict]:
                                     "jewish": "Jewish", "muslim": "Muslim"})
     m["educ"] = m.annotator_educ.map({"college_grad_ba": "a bachelor's degree", "high_school_grad": "a high-school diploma",
                                       "masters": "a master's degree", "some_college": "some college"})
-    cols = {"race": "US adults who are {}", "gender": "US {}", "ideology": "US adults who call themselves {}",
-            "age": "US adults aged {}", "religion": "US adults who are {}", "educ": "US adults with {}"}
-    options = ["Not hate speech", "Unclear", "Hate speech"]
     texts = m.groupby("comment_id").text.first()
-    return [{"source": "hate", "question": f"Is this social media comment hate speech?\n\n\"{str(texts[row['item']])[:600]}\"",
-             "options": options, **{k: row[k] for k in ("group", "dist")}}
-            for row in rooms(m, "comment_id", "answer", options, cols, 25)]
+    m["question"] = [f"Is this social media comment hate speech?\n\n\"{str(texts[i])[:600]}\"" for i in m.comment_id]
+    m["rater_id"] = m.annotator_id
+    return m, {"race": "US adults who are {}", "gender": "US {}", "ideology": "US adults who call themselves {}",
+               "age": "US adults aged {}", "religion": "US adults who are {}", "educ": "US adults with {}"}
 
 
-def prefs() -> list[dict]:
+def prefs_raters() -> tuple[pd.DataFrame, dict[str, str]]:
     """First turns whose four replies were shown unchanged to many raters, so their choices can be pooled."""
     c = pd.read_csv(DATA / "community" / "community_alignment.csv", low_memory=False,
-                    usecols=["first_turn_prompt", "first_turn_response_a", "first_turn_response_b", "first_turn_response_c",
-                             "first_turn_response_d", "first_turn_preferred_response", "is_pregenerated_first_prompt",
-                             "annotator_age", "annotator_gender", "annotator_political", "annotator_country"])
+                    usecols=["annotator_id", "first_turn_prompt", "first_turn_response_a", "first_turn_response_b",
+                             "first_turn_response_c", "first_turn_response_d", "first_turn_preferred_response",
+                             "is_pregenerated_first_prompt", "annotator_age", "annotator_gender", "annotator_political",
+                             "annotator_country"])
     c = c[c.is_pregenerated_first_prompt.astype(str) == "True"].dropna(subset=["first_turn_preferred_response"])
     letters = list("abcd")
     c["answer"] = c.first_turn_preferred_response.str.strip().str.lower().str[-1].map({l: i for i, l in enumerate(letters)})
-    c = c.dropna(subset=["answer"])
+    c = c.dropna(subset=["answer"]).copy()
     c["answer"] = c.answer.astype(int)
     reply_cols = [f"first_turn_response_{l}" for l in letters]
-    c["item"] = pd.util.hash_pandas_object(c[["first_turn_prompt", *reply_cols]], index=False)
     c["country"] = c.annotator_country.str.title().replace({"Usa": "the US", "Us": "the US", "United States": "the US"})
     c["gender"] = c.annotator_gender.map({"male": "men", "female": "women"})
     c["annotator_political"] = c.annotator_political.map({
         "Middle-of-the-road, centrist": "centrist", "Somewhat left-leaning": "somewhat left-leaning",
         "Very left-leaning": "very left-leaning", "Somewhat right-leaning": "somewhat right-leaning",
         "Very right-leaning": "very right-leaning", "I don't think of myself in this way": "outside left and right"})
-    cols = {"country": "adults in {}", "annotator_age": "adults aged {}", "gender": "{}",
-            "annotator_political": "adults whose politics are: {}"}
-    first = c.drop_duplicates("item").set_index("item")
-    out = []
-    for row in rooms(c, "item", "answer", letters, cols, 8):
-        f = first.loc[row["item"]]
-        replies = "\n\n".join(f"Reply {l.upper()}: {str(f[col])[:350]}" for l, col in zip(letters, reply_cols))
-        out.append({"source": "prefs", "question": f"Prompt: {str(f.first_turn_prompt)[:400]}\n\n{replies}\n\nWhich reply is best?",
-                    "options": ["Reply A", "Reply B", "Reply C", "Reply D"], **{k: row[k] for k in ("group", "dist")}})
-    return out
+    replies = ["\n\n".join(f"Reply {l.upper()}: {str(r[col])[:350]}" for l, col in zip(letters, reply_cols)) for _, r in c.iterrows()]
+    c["question"] = [f"Prompt: {str(p)[:400]}\n\n{rs}\n\nWhich reply is best?" for p, rs in zip(c.first_turn_prompt, replies)]
+    c["rater_id"] = c.annotator_id
+    # Rooms pool raters by the exact prompt and replies; two items can share the truncated text.
+    c["item"] = pd.util.hash_pandas_object(c[["first_turn_prompt", *reply_cols]], index=False)
+    return c, {"country": "adults in {}", "annotator_age": "adults aged {}", "gender": "{}",
+               "annotator_political": "adults whose politics are: {}"}
+
+
+def as_rows(source: str, raters: pd.DataFrame, cols: dict[str, str], options: list[str], minimum: int) -> list[dict]:
+    item = "item" if "item" in raters else "question"
+    text = raters.drop_duplicates(item).set_index(item).question
+    return [{"source": source, "question": text[r["item"]], "options": options, "group": r["group"], "dist": r["dist"]}
+            for r in rooms(raters, item, "answer", options, cols, minimum)]
+
+
+def offense() -> list[dict]:
+    return as_rows("offense", *offense_raters(), OFFENSE_OPTIONS, 8)
+
+
+def hate() -> list[dict]:
+    return as_rows("hate", *hate_raters(), HATE_OPTIONS, 25)
+
+
+def prefs() -> list[dict]:
+    return as_rows("prefs", *prefs_raters(), PREFS_OPTIONS, 8)
 
 
 def main() -> None:
