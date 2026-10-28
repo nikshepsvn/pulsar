@@ -8,6 +8,7 @@ at least 30 respondents on the question. Writes $LGM_DATA/opinionqa/rooms.jsonl.
 
 Run: .venv/bin/python t22_opinionqa.py
      .venv/bin/python -m modal run modal_app.py::run_bench
+     OPENROUTER_API_KEY=... .venv/bin/python t22_opinionqa.py frontier openai/gpt-6.1-terra,anthropic/claude-haiku-5.5
 """
 import re
 
@@ -79,7 +80,7 @@ def build() -> pd.DataFrame:
     return rooms[rooms.qid.isin(top)].reset_index(drop=True)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and __import__("sys").argv[1:2] != ["frontier"]:
     rooms = build()
     rooms.to_json(OUT, orient="records", lines=True)
     print(len(rooms), "rooms,", rooms.qid.nunique(), "questions,", rooms.group.nunique(), "groups ->", OUT)
@@ -123,3 +124,32 @@ def run(rooms_path: str, adapter: str | None) -> dict:
             raise RuntimeError(f"{len(loaded.unexpected_keys)} adapter keys unmatched, e.g. {loaded.unexpected_keys[:2]}")
     preds = t6.predict(model, tok, rooms, ids)
     return {"model": t6.MODEL, "adapter": adapter, **score(rooms, preds)}
+
+
+def frontier(model: str, rooms_path: str) -> dict:
+    """A frontier model on the same rooms through OpenRouter. APIs don't expose option probabilities, so it
+    writes percentages, the method of tests 12 and 13; unparsed answers count as uniform."""
+    from concurrent.futures import ThreadPoolExecutor
+    import t12_frontier as t12
+    import t13_openrouter as t13
+    rooms = pd.read_json(rooms_path, lines=True)
+    rooms["dist"] = rooms.dist.apply(np.asarray)
+    with ThreadPoolExecutor(32) as pool:
+        replies = list(pool.map(lambda r: t13.complete(model, t12.ask(r) + t13.INSTRUCTION), [r for _, r in rooms.iterrows()]))
+    preds, failed = [], 0
+    for r, reply in zip(rooms.itertuples(), replies):
+        p = t12.parse_percent(reply, len(r.options))
+        failed += p is None
+        preds.append(p if p is not None else np.full(len(r.options), 1 / len(r.options)))
+    return {"model": model, "unparsed": failed, **score(rooms, preds)}
+
+
+if __name__ == "__main__" and len(__import__("sys").argv) > 2 and __import__("sys").argv[1] == "frontier":
+    import json
+    from common import RESULTS
+    out = RESULTS / "t22_opinionqa_frontier.json"
+    done = json.loads(out.read_text()) if out.exists() else {}
+    for m in __import__("sys").argv[2].split(","):
+        done[m] = frontier(m, str(OUT))
+        out.write_text(json.dumps(done, indent=2))
+        print(m, {k: done[m][k] for k in ("miss", "who_disagrees", "unparsed")}, flush=True)

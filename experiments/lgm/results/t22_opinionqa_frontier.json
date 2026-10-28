@@ -1,0 +1,60 @@
+{
+  "anthropic/claude-haiku-5.5": {
+    "model": "anthropic/claude-haiku-5.5",
+    "unparsed": 39,
+    "miss": 2.03,
+    "miss_by_trait": {
+      "age": 1.906,
+      "education": 2.048,
+      "ideology": 2.201,
+      "income": 2.001,
+      "party": 2.002,
+      "race": 1.978,
+      "region": 1.81,
+      "religion": 2.282,
+      "sex": 1.817
+    },
+    "who_disagrees": 0.367,
+    "who_disagrees_by_trait": {
+      "age": 0.308,
+      "education": 0.372,
+      "ideology": 0.499,
+      "income": 0.298,
+      "party": 0.604,
+      "race": 0.308,
+      "region": 0.231,
+      "religion": 0.276
+    },
+    "rooms": 11090,
+    "questions": 300
+  },
+  "openai/gpt-6.1-terra": {
+    "model": "openai/gpt-6.1-terra",
+    "unparsed": 0,
+    "miss": 1.307,
+    "miss_by_trait": {
+      "age": 1.263,
+      "education": 1.332,
+      "ideology": 1.301,
+      "income": 1.281,
+      "party": 1.282,
+      "race": 1.282,
+      "region": 1.196,
+      "religion": 1.51,
+      "sex": 1.202
+    },
+    "who_disagrees": 0.446,
+    "who_disagrees_by_trait": {
+      "age": 0.459,
+      "education": 0.409,
+      "ideology": 0.569,
+      "income": 0.384,
+      "party": 0.596,
+      "race": 0.474,
+      "region": 0.216,
+      "religion": 0.455
+    },
+    "rooms": 11090,
+    "questions": 300
+  }
+}
