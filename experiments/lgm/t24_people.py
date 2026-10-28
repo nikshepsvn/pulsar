@@ -8,7 +8,8 @@ rooms are averages of them. This writes
 Questions held out anywhere (frozen, v2 test, v3 test) get no training rows. The people in a benchmark
 room may appear in training on other questions: the model knows who they are, not how they answered.
 
-Run: .venv/bin/python t24_people.py
+Run: .venv/bin/python t24_people.py           (demographics only)
+     .venv/bin/python t24_people.py history   (E1 v2: demographics and 6 earlier answers per person)
 """
 import json
 
@@ -155,5 +156,100 @@ def main() -> None:
     pd.DataFrame(sims).to_json(OUT / "people_sim.jsonl", orient="records", lines=True)
 
 
+
+
+
+# E1 v2: a person is their own earlier answers, not just their demographics.
+HISTORY = 6
+MIN_HISTORY = 3
+
+
+def snippet(source: str, question: str, options: list, answer: int) -> str:
+    """One earlier answer in a line: the part of the question that varies, and what the person chose."""
+    import re
+    q = str(question)
+    if source == "norms":
+        m = re.search(r"Chatbot's final reply:\n(.*?)\n\nIs the chatbot", q, re.S)
+        q = f"chatbot reply \"{(m[1] if m else q)[:140]}\""
+    elif source in ("hate", "offense"):
+        m = re.search(r'"(.*)"', q, re.S)
+        q = f"comment \"{(m[1] if m else q)[:140]}\""
+    elif source == "prefs":
+        m = re.search(r"Prompt: (.*?)\n\nReply A: (.*?)\n\nReply B: (.*?)\n\nReply C: (.*?)\n\nReply D: (.*?)\n\nWhich", q, re.S)
+        if m:
+            return f"- prompt \"{m[1][:90]}\": preferred the reply \"{m[2 + int(answer)][:80]}\""
+        q = q[:140]
+    else:
+        q = q[:140]
+    return f"- {q.strip()} -> {options[int(answer)]}"
+
+
+def describe(source: str, persona: str, history: list[tuple]) -> str:
+    lines = "\n".join(snippet(source, q, o, a) for q, o, a in history)
+    return f"{persona}. Their earlier answers:\n{lines}"
+
+
+def histories(people: pd.DataFrame, held: set[str]) -> dict:
+    """Each person's answers to training questions only: what we may show the model about them."""
+    known = people[~people.question.isin(held)]
+    return {r: list(zip(g.question, g.options, g.answer)) for r, g in known.groupby("rater_id")}
+
+
+def main_history() -> None:
+    held, bench = held_out(), benchmark_rooms()
+    rng = np.random.default_rng(13)
+    train, sims = [], []
+
+    def pick(past: list[tuple], exclude: str) -> list[tuple] | None:
+        pool = [h for h in past if h[0] != exclude]
+        if len(pool) < MIN_HISTORY:
+            return None
+        return [pool[i] for i in rng.choice(len(pool), min(HISTORY, len(pool)), replace=False)]
+
+    for source, build in (("norms", norms_people), ("decisions", decisions_people), ("offense", offense_people),
+                          ("hate", hate_people), ("prefs", prefs_people)):
+        people, cols = build()
+        if "options" not in people:
+            people["options"] = [NORMS_OPTIONS] * len(people)
+        people = people.dropna(subset=["answer"])
+        past = histories(people, held)
+        persona = people.drop_duplicates("rater_id").set_index("rater_id").persona
+        pool = people[~people.question.isin(held)].sample(frac=1, random_state=11)
+        rows = []
+        for r in pool.itertuples():
+            h = pick(past.get(r.rater_id, []), r.question)
+            if h is None:
+                continue
+            rows.append({"source": source, "kind": "history", "question": r.question, "options": list(r.options),
+                         "group": describe(source, persona[r.rater_id], h), "dist": list(np.eye(len(r.options))[int(r.answer)]),
+                         "split": "train"})
+            if len(rows) >= PER_SOURCE[source]:
+                break
+        train += rows
+        rooms = bench[bench.source == source]
+        test_people = people[people.question.isin(set(rooms.question))]
+        wanted = set(zip(rooms.question, rooms.group))
+        n_rooms = 0
+        for col, phrase in cols.items():
+            for (question, value), group in test_people.groupby(["question", col]):
+                name = phrase.format(value)
+                if (question, name) not in wanted:
+                    continue
+                members = []
+                for rater in group.rater_id.drop_duplicates().sample(frac=1, random_state=14):
+                    h = pick(past.get(rater, []), question)
+                    if h is not None:
+                        members.append(describe(source, persona[rater], h))
+                    if len(members) >= SIM_PEOPLE:
+                        break
+                if members:
+                    sims.append({"source": source, "kind": "history", "question": question, "group": name, "personas": members})
+                    n_rooms += 1
+        print(source, "train", len(rows), "sim rooms", n_rooms, "of", len(rooms), flush=True)
+    pd.DataFrame(train).to_json(OUT / "people_hist_train.jsonl", orient="records", lines=True)
+    pd.DataFrame(sims).to_json(OUT / "people_hist_sim.jsonl", orient="records", lines=True)
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    main_history() if sys.argv[1:] == ["history"] else main()

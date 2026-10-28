@@ -37,6 +37,10 @@ image = (
                     "/root/people_train.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_sim.jsonl"),
                     "/root/people_sim.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_hist_train.jsonl"),
+                    "/root/people_hist_train.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_hist_sim.jsonl"),
+                    "/root/people_hist_sim.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -408,6 +412,9 @@ LABS = {
     # rsLoRA (4x the scale) and LoRA+ (16x on B) stack; a quarter of the learning rate keeps it stable.
     "e9-rslora-loraplus": {"LGM_RSLORA": "1", "LGM_LORAPLUS": "1", "LGM_LR": "2.5e-5"},
     "e10-jsd": {"LGM_LOSS": "jsd"},
+    # E1 v2: each person shown as their demographics and 6 of their own earlier answers.
+    "e1v2-history": {"LGM_PEOPLE": "1", "LGM_PEOPLE_TRAIN": "/root/people_hist_train.jsonl",
+                     "LGM_PEOPLE_SIM": "/root/people_hist_sim.jsonl"},
 }
 
 

@@ -208,10 +208,14 @@ def add_anchors(df: pd.DataFrame, share: float, seed: int) -> pd.DataFrame:
 
 def prompt(row) -> str:
     import t10_general as t10
+    letters = "ABCDEFGHIJ"
     if row.get("kind") == "person":
-        letters = "ABCDEFGHIJ"
         opts = "\n".join(f"{letters[i]}. {o}" for i, o in enumerate(row.options))
         base = (f"Question put to one person, {row.group}:\n{row.question}\n\nOptions:\n{opts}\n\n"
+                "Which option did this person choose? Answer with one letter.\nAnswer:")
+    elif row.get("kind") == "history":  # test 24 E1 v2: the person is described by their own earlier answers
+        opts = "\n".join(f"{letters[i]}. {o}" for i, o in enumerate(row.options))
+        base = (f"One person: {row.group}\n\nA new question put to the same person:\n{row.question}\n\nOptions:\n{opts}\n\n"
                 "Which option did this person choose? Answer with one letter.\nAnswer:")
     else:
         base = t10.prompt(row)
@@ -430,12 +434,13 @@ def simulate(model, tok, ids, bench: pd.DataFrame, direct: list[np.ndarray]) -> 
     against the direct room prediction on the same rooms."""
     sims = pd.read_json(PEOPLE_SIM, lines=True)
     members = {(q, g): p for q, g, p in zip(sims.question, sims.group, sims.personas)}
+    kind = sims.kind.iloc[0] if "kind" in sims else "person"
     keep = [i for i, (q, g) in enumerate(zip(bench.question, bench.group)) if (q, g) in members]
     people, owner = [], []
     for i in keep:
         row = bench.iloc[i]
         for persona in members[(row.question, row.group)]:
-            people.append({"kind": "person", "question": row.question, "options": row.options, "group": persona})
+            people.append({"kind": kind, "question": row.question, "options": row.options, "group": persona})
             owner.append(i)
     preds = probs(model, tok, ids, pd.DataFrame(people))
     room = {i: [] for i in keep}
