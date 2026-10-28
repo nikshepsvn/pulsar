@@ -1,0 +1,38 @@
+{
+  "openai/gpt-6.1-terra": {
+    "unparsed": 0,
+    "prefs": {
+      "one_minus_jsd": 0.7967,
+      "country_split_corr": 0.7695,
+      "questions_with_split": 1
+    },
+    "offense": {
+      "one_minus_jsd": 0.9454,
+      "country_split_corr": NaN,
+      "questions_with_split": 0
+    },
+    "hate": {
+      "one_minus_jsd": 0.9437,
+      "country_split_corr": 0.2166,
+      "questions_with_split": 9
+    }
+  },
+  "anthropic/claude-haiku-5.5": {
+    "unparsed": 8,
+    "prefs": {
+      "one_minus_jsd": 0.8634,
+      "country_split_corr": -0.7985,
+      "questions_with_split": 1
+    },
+    "offense": {
+      "one_minus_jsd": 0.9314,
+      "country_split_corr": NaN,
+      "questions_with_split": 0
+    },
+    "hate": {
+      "one_minus_jsd": 0.9025,
+      "country_split_corr": 0.2353,
+      "questions_with_split": 9
+    }
+  }
+}
