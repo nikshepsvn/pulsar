@@ -27,6 +27,10 @@ image = (
                     "/root/general_rows.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v2.jsonl"),
                     "/root/general_rows_v2.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "norms990_locale.jsonl"),
+                    "/root/norms990_locale.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v3.jsonl"),
+                    "/root/general_rows_v3.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -89,7 +93,9 @@ def _scale(model_name: str, batch: int, smoke: bool = False, tag: str = "v2", en
         importlib.reload(m)
     save_dir = f"/cache/adapters/{model_name.split('/')[-1].lower()}-{tag}{'-smoke' if smoke else ''}"
     os.makedirs(save_dir, exist_ok=True)
-    result = importlib.reload(t15_scale).run("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl", save_dir, cache.commit)
+    v3 = "/root/general_rows_v3.jsonl" if os.environ.get("LGM_SCORE_V3") else None
+    result = importlib.reload(t15_scale).run("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl", save_dir, cache.commit,
+                                             "/root/norms990_locale.jsonl", v3)
     cache.commit()
     return result
 
@@ -290,6 +296,81 @@ def run_fix(variants: str = "fix,fix-contrast,fix-norms2x", model: str = "Qwen/Q
             print(f"SMOKE OK {name}", json.dumps(result["curve"], default=str)[:500], flush=True)
         else:
             save_result(f"t17_{name}_{model.split('/')[-1].lower()}", result)
+
+
+# Test 18: training-method sweep on test 17's winner (D), each variant changing one thing from the one above it.
+FIXED = {**BASE_ENV, "LGM_GROUP_AUG": "1"}
+RELABEL = {"LGM_NORMS_RELABEL": "1", "LGM_NORMS_N": "12000"}
+SWEEP = {
+    "d-again": {"LGM_NORMS_US_ONLY": "1"},
+    "relabel": RELABEL,
+    "relabel-sched": {**RELABEL, "LGM_SCHED": "1"},
+    "relabel-sched-r64": {**RELABEL, "LGM_SCHED": "1", "LGM_RANK": "64"},
+    "relabel-sched-rebal": {**RELABEL, "LGM_SCHED": "1", "LGM_REBAL": "1"},
+    "relabel-sched-anchor": {**RELABEL, "LGM_SCHED": "1", "LGM_ANCHOR": "1"},
+    "relabel-sched-contrast1": {**RELABEL, "LGM_SCHED": "1", "LGM_CONTRAST": "1"},
+    # Relabelled DICES-990 rooms erased the benchmark's US who-disagrees (0.34 -> 0.06), so D's data, with the schedule.
+    "us-sched": {"LGM_NORMS_US_ONLY": "1", "LGM_SCHED": "1"},
+    # The sweep's winners combined: D's data, schedule, rank 64, rebalanced replies and decisions.
+    "us-best": {"LGM_NORMS_US_ONLY": "1", "LGM_SCHED": "1", "LGM_RANK": "64", "LGM_REBAL": "1"},
+}
+
+
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)
+def sweep_job(variant: str, model_name: str, env: dict, smoke: bool = False) -> dict:
+    result = _scale(model_name, 16, smoke, f"t18-{variant}", {**FIXED, **env, "LGM_TAG": variant})
+    return {**result, "variant": variant}
+
+
+@app.local_entrypoint()
+def run_sweep(variants: str = ",".join(SWEEP), model: str = "Qwen/Qwen3.5-4B-Base", smoke: bool = False) -> None:
+    """Saves each variant as it finishes, so a slow one never holds back the others."""
+    names = variants.split(",")
+    args = [(v, model, SWEEP[v], smoke) for v in names]
+    for result in sweep_job.starmap(args, order_outputs=False, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"FAILED: {result!r}"[:800], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {result['variant']} chosen={result.get('selection')}", flush=True)
+        else:
+            save_result(f"t18_{result['variant']}_{model.split('/')[-1].lower()}", result)
+
+
+# Test 19: the sweep's best recipe, without and with the three new open datasets, both scored on them.
+DATA_VARIANTS = {"best-v2": {"LGM_SCORE_V3": "1"}, "best-v3": {"LGM_SCORE_V3": "1", "LGM_V3": "1"}}
+# Test 20: which data earns its place. Each new dataset alone, and twice the opinions rows with and without them.
+DATA_SWEEP = {
+    "data-offense": {"LGM_SCORE_V3": "1", "LGM_V3": "offense"},
+    "data-hate": {"LGM_SCORE_V3": "1", "LGM_V3": "hate"},
+    "data-prefs": {"LGM_SCORE_V3": "1", "LGM_V3": "prefs"},
+    "data-opinions2x": {"LGM_SCORE_V3": "1", "LGM_OPINIONS_N": "16000"},
+    "data-all-opinions2x": {"LGM_SCORE_V3": "1", "LGM_V3": "1", "LGM_OPINIONS_N": "16000"},
+}
+
+
+@app.local_entrypoint()
+def run_data(recipe: str = "us-best", model: str = "Qwen/Qwen3.5-4B-Base", smoke: bool = False) -> None:
+    names = list(DATA_VARIANTS)
+    args = [(f"{v}-{recipe}", model, {**SWEEP[recipe], **DATA_VARIANTS[v]}, smoke) for v in names]
+    for result in sweep_job.starmap(args, order_outputs=False, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"FAILED: {result!r}"[:800], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {result['variant']} chosen={result.get('selection')}", flush=True)
+        else:
+            save_result(f"t19_{result['variant']}_{model.split('/')[-1].lower()}", result)
+
+
+@app.local_entrypoint()
+def run_data_sweep(recipe: str = "us-best", model: str = "Qwen/Qwen3.5-4B-Base", smoke: bool = False) -> None:
+    args = [(f"{v}-{recipe}", model, {**SWEEP[recipe], **env}, smoke) for v, env in DATA_SWEEP.items()]
+    for result in sweep_job.starmap(args, order_outputs=False, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"FAILED: {result!r}"[:800], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {result['variant']} chosen={result.get('selection')}", flush=True)
+        else:
+            save_result(f"t20_{result['variant']}_{model.split('/')[-1].lower()}", result)
 
 
 @app.local_entrypoint()

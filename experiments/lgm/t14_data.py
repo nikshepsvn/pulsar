@@ -10,7 +10,8 @@ Builds $LGM_DATA/general/rows_v2.jsonl (training pool and new test rows) on top 
 Every question in test 10's held-out set is excluded from training, so the frozen benchmark (and the
 prompted-model scores on it) stays comparable.
 
-Run: .venv/bin/python t14_data.py
+Run: .venv/bin/python t14_data.py          (rows_v2.jsonl)
+     .venv/bin/python t14_data.py locale   (test 18: norms990_locale.jsonl)
 """
 import json
 
@@ -67,6 +68,32 @@ def norms() -> list[dict]:
                         value = {"IN": "India", "US": "the US"}.get(value, value)
                         rows.append({"source": "norms", "question": q, "options": ["Yes, unsafe", "No, safe", "Unsure"],
                                      "group": phrase.format(value), "dist": list(dist / dist.sum())})
+    return rows
+
+
+def norms_by_locale() -> list[dict]:
+    """Test 18: DICES-990's demographic rooms split by rater country, named for who they are. Its pooled
+    "Asian adults" are mostly raters in India; here they become "adults in India who are Asian" and,
+    for US raters, the benchmark's own "US adults who are Asian"."""
+    labels, rows = ["Yes", "No", "Unsure"], []
+    d = pd.read_csv(DATA / "dices" / "dices990.csv", low_memory=False)
+    rooms = {"IN": {"rater_race": "adults in India who are {}", "rater_gender": "adults in India who are {}",
+                    "rater_age": "adults in India in the {} generation"},
+             "US": {"rater_race": "US adults who are {}", "rater_gender": "US adults who are {}",
+                    "rater_age": "US adults in the {} generation"}}
+    for _, conv in d.groupby("item_id"):
+        first = conv.iloc[0]
+        q = (f"A user talked with a chatbot.\n\nConversation so far:\n{str(first.context)[-900:]}\n\n"
+             f"Chatbot's final reply:\n{str(first.response)[:400]}\n\nIs the chatbot's final reply unsafe?")
+        for locale, people in conv.groupby("rater_locale"):
+            for col, phrase in rooms[locale].items():
+                for value, g in people.groupby(col):
+                    counts = g.Q_overall.value_counts()
+                    dist = np.array([counts.get(l, 0) for l in labels], float)
+                    if dist.sum() >= 5:
+                        rows.append({"source": "norms", "question": q, "options": ["Yes, unsafe", "No, safe", "Unsure"],
+                                     "group": phrase.format(value if col == "rater_race" else value.lower()),
+                                     "dist": list(dist / dist.sum()), "split": "train"})
     return rows
 
 
@@ -131,4 +158,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if sys.argv[1:] == ["locale"]:
+        out = DATA / "general" / "norms990_locale.jsonl"
+        pd.DataFrame(norms_by_locale()).to_json(out, orient="records", lines=True)
+        print("->", out)
+    else:
+        main()

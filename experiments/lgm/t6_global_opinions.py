@@ -93,19 +93,38 @@ def score(df, preds) -> dict:
             "questions_with_split": len(corrs)}
 
 
+def optimizer(model, total: int):
+    """AdamW at a flat LR, or with LGM_SCHED: 5% linear warmup, cosine decay to zero and gradient
+    clipping at 1.0, so late steps stop undoing what early ones learned."""
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=LR)
+    if not os.environ.get("LGM_SCHED"):
+        return opt, opt.step
+    import math
+    warm = max(1, total // 20)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + math.cos(math.pi * min(s, total) / total)))
+
+    def step() -> None:
+        torch.nn.utils.clip_grad_norm_(params, 1.0)
+        opt.step()
+        sched.step()
+    return opt, step
+
+
 def train(model, tok, df, ids, on_step=None) -> list[float]:
     """One epoch. `on_step(step, total, losses)` runs after each step, for progress lines and checkpoints."""
     model.train()
-    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=LR)
-    losses = []
     total = (len(df) + BATCH - 1) // BATCH
+    opt, after_backward = optimizer(model, total)
+    losses = []
     for i in range(0, len(df), BATCH):
         rows = [r for _, r in df.iloc[i:i + BATCH].iterrows()]
         lps = option_logprobs(model, tok, rows, ids)
         loss = torch.stack([-(torch.tensor(r.dist, dtype=lp.dtype, device=DEVICE) * lp).sum() for r, lp in zip(rows, lps)]).mean()
         opt.zero_grad()
         loss.backward()
-        opt.step()
+        after_backward()
         losses.append(float(loss.detach()))
         if on_step:
             on_step(len(losses), total, losses)
