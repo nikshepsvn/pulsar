@@ -25,8 +25,11 @@ INSTRUCTION = ("Estimate what percentage of this group would choose each option.
 
 
 def complete(model: str, text: str) -> str:
-    body = json.dumps({"model": model, "temperature": 0, "max_tokens": 60,
-                       "reasoning": {"enabled": False}, "messages": [{"role": "user", "content": text}]}).encode()
+    # Flagship endpoints refuse reasoning off; REASONING_EFFORT=minimal runs them with the least reasoning they allow.
+    effort = os.environ.get("REASONING_EFFORT")
+    reasoning = {"effort": effort} if effort else {"enabled": False}
+    body = json.dumps({"model": model, "temperature": 0, "max_tokens": 4000 if effort else 60,
+                       "reasoning": reasoning, "messages": [{"role": "user", "content": text}]}).encode()
     req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=body, headers={
         "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}", "Content-Type": "application/json"})
     for _ in range(3):
