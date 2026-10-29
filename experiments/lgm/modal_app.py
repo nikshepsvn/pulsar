@@ -22,7 +22,7 @@ image = (
                  "pandas", "pyarrow", "numpy", "scikit-learn", "pillow", "huggingface_hub", "flash-linear-attention")
     .pip_install("unsloth")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
-    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale", "t22_opinionqa")
+    .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale", "t22_opinionqa", "t29_probe")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
                     "/root/general_rows.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v2.jsonl"),
@@ -43,6 +43,8 @@ image = (
                     "/root/people_hist_sim.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v4.jsonl"),
                     "/root/general_rows_v4.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v4_test.jsonl"),
+                    "/root/general_rows_v4_test.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -469,6 +471,27 @@ def run_t28(variants: str = ",".join(T28), model: str = "Qwen/Qwen3.5-4B-Base", 
         else:
             save_result(f"t28_{result['variant']}", result)
             print(f"SAVED t28_{result['variant']}", flush=True)
+
+
+# Test 29: a hidden-state probe and trait composition on test 21's mix B 4B adapter; no training of LGM itself.
+@app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3600)
+def probe_job(smoke: bool = False) -> dict:
+    os.environ.update({"LGM_MODEL": "Qwen/Qwen3.5-4B-Base", "LGM_BF16": "1", **FIXED, **MIX_B, **({"LGM_SMOKE": "1"} if smoke else {})})
+    import importlib
+    import t6_global_opinions
+    import t15_scale
+    import t29_probe
+    for m in (t6_global_opinions, t15_scale, t29_probe):
+        importlib.reload(m)
+    rows = ("/root/general_rows.jsonl", "/root/general_rows_v2.jsonl", "/root/norms990_locale.jsonl", "/root/general_rows_v3.jsonl")
+    return t29_probe.run(rows, "/root/general_rows_v4_test.jsonl", "/cache/adapters/qwen3.5-4b-base-t18-mix-b-seed1/chosen")
+
+
+@app.local_entrypoint()
+def run_t29(smoke: bool = False) -> None:
+    result = probe_job.remote(smoke)
+    save_result("t29_probe_smoke" if smoke else "t29_probe", result)
+    print("SAVED", {k: result[k] for k in ("lgm_probe_info", "base_probe_info", "train_rows")}, flush=True)
 
 
 @app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)

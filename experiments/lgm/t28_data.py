@@ -14,6 +14,9 @@ import t19_data as t19
 from common import DATA
 
 OUT = DATA / "general" / "rows_v4.jsonl"
+# Test 29: the same pairs on held-out questions, each with its two single-trait groups, to test combining them.
+OUT_TEST = DATA / "general" / "rows_v4_test.jsonl"
+EVERYONE = {"hate": "US adults", "offense": "adults worldwide", "prefs": "adults in all five countries"}
 GENDER = {"gender", "Gender"}
 
 # Each trait as a clause after a noun, so two traits read as one group: "US women who are Black".
@@ -34,7 +37,7 @@ def phrase(source: str, a: str, va: str, b: str, vb: str) -> str:
     return " ".join(x for x in (prefix, "adults", clauses[a].format(va), "and", clauses[b].format(vb)) if x)
 
 
-def pair_rooms(source: str, raters: pd.DataFrame, cols: dict, options: list, minimum: int, train: set) -> list[dict]:
+def pair_rooms(source: str, raters: pd.DataFrame, cols: dict, options: list, minimum: int, keep: set, split: str = "train") -> list[dict]:
     if "item" not in raters:
         raters = raters.assign(item=raters.question)
     item = "item"
@@ -47,18 +50,23 @@ def pair_rooms(source: str, raters: pd.DataFrame, cols: dict, options: list, min
                 continue
             dist = np.array([c.get(o, 0) for o in range(len(options))], float)
             q = text[key]
-            if dist.sum() >= minimum and f"{source}|{q}" in train:
+            if dist.sum() >= minimum and f"{source}|{q}" in keep:
                 rows.append({"source": source, "question": q, "options": options, "group": phrase(source, a, va, b, vb),
-                             "dist": list(dist / dist.sum()), "n": int(dist.sum()), "split": "train", "kind": "pair"})
+                             "dist": list(dist / dist.sum()), "n": int(dist.sum()), "split": split, "kind": "pair",
+                             "group_a": cols[a].format(va), "group_b": cols[b].format(vb), "everyone": EVERYONE[source]})
     return rows
 
 
 def main() -> None:
     v3 = pd.read_json(DATA / "general" / "rows_v3.jsonl", lines=True)
     train = set(v3[v3.split == "train"].qkey)
-    rows = (pair_rooms("hate", *t19.hate_raters(), t19.HATE_OPTIONS, 30, train)
-            + pair_rooms("offense", *t19.offense_raters(), t19.OFFENSE_OPTIONS, 15, train)
-            + pair_rooms("prefs", *t19.prefs_raters(), t19.PREFS_OPTIONS, 12, train))
+    test = set(v3[v3.split == "test"].qkey)
+    loaded = [("hate", t19.hate_raters(), t19.HATE_OPTIONS, 30), ("offense", t19.offense_raters(), t19.OFFENSE_OPTIONS, 15),
+              ("prefs", t19.prefs_raters(), t19.PREFS_OPTIONS, 12)]
+    rows = [r for src, (raters, cols), opts, m in loaded for r in pair_rooms(src, raters, cols, opts, m, train)]
+    held = [r for src, (raters, cols), opts, m in loaded for r in pair_rooms(src, raters, cols, opts, m, test, "test")]
+    pd.DataFrame(held).to_json(OUT_TEST, orient="records", lines=True)
+    print("held-out pairs", pd.DataFrame(held).groupby("source").size().to_dict(), "->", OUT_TEST)
     df = pd.DataFrame(rows)
     df.to_json(OUT, orient="records", lines=True)
     print(df.groupby("source").size(), "\n", df.groupby("source").n.median(), "\n", df.sample(6, random_state=0).group.tolist(), "->", OUT)
