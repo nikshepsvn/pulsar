@@ -78,8 +78,9 @@ def jsd(p: np.ndarray, q: np.ndarray) -> float:
 def predict(model, tok, df, ids) -> list[np.ndarray]:
     model.eval()
     out = []
-    for i in range(0, len(df), 16):
-        rows = [r for _, r in df.iloc[i:i + 16].iterrows()]
+    size = int(os.environ.get("LGM_EVAL_BATCH", 16))  # inference only; bigger batches just run faster
+    for i in range(0, len(df), size):
+        rows = [r for _, r in df.iloc[i:i + size].iterrows()]
         out += [lp.exp().float().cpu().numpy() for lp in option_logprobs(model, tok, rows, ids)]
     return out
 
@@ -143,10 +144,19 @@ def full_optimizer(params, total: int):
     return opt, step
 
 
-def row_loss(target: torch.Tensor, logprobs: torch.Tensor) -> torch.Tensor:
-    """Soft-label cross-entropy, or with LGM_LOSS=jsd the Jensen-Shannon divergence the benchmark scores."""
+# Test 28: answers on an ordered scale (not / somewhat / very offensive), where a near miss is better than a far one.
+ORDINAL_SOURCES = {"offense", "hate"}
+
+
+def row_loss(target: torch.Tensor, logprobs: torch.Tensor, source: str = "") -> torch.Tensor:
+    """Soft-label cross-entropy, or with LGM_LOSS=jsd the Jensen-Shannon divergence the benchmark scores.
+    LGM_ORDINAL=w adds w times the squared gap between cumulative shares on ordered scales."""
     if os.environ.get("LGM_LOSS") != "jsd":
-        return -(target * logprobs).sum()
+        ce = -(target * logprobs).sum()
+        w = float(os.environ.get("LGM_ORDINAL", 0))
+        if w and source in ORDINAL_SOURCES:
+            ce = ce + w * ((logprobs.exp().cumsum(0) - target.cumsum(0)) ** 2).sum()
+        return ce
     p = logprobs.exp()
     m = ((p + target) / 2).clamp_min(1e-9)
     kl = lambda a, log_a: (a * (log_a - m.log())).sum()
@@ -162,7 +172,7 @@ def train(model, tok, df, ids, on_step=None) -> list[float]:
     for i in range(0, len(df), BATCH):
         rows = [r for _, r in df.iloc[i:i + BATCH].iterrows()]
         lps = option_logprobs(model, tok, rows, ids)
-        loss = torch.stack([row_loss(torch.tensor(r.dist, dtype=lp.dtype, device=DEVICE), lp) for r, lp in zip(rows, lps)]).mean()
+        loss = torch.stack([row_loss(torch.tensor(r.dist, dtype=lp.dtype, device=DEVICE), lp, r.source) for r, lp in zip(rows, lps)]).mean()
         opt.zero_grad()
         loss.backward()
         after_backward()

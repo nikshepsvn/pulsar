@@ -41,6 +41,8 @@ image = (
                     "/root/people_hist_train.jsonl")
     .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_hist_sim.jsonl"),
                     "/root/people_hist_sim.jsonl")
+    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v4.jsonl"),
+                    "/root/general_rows_v4.jsonl")
 )
 LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
@@ -438,6 +440,35 @@ def run_labs(variants: str = ",".join(LABS), model: str = "Qwen/Qwen3.5-4B-Base"
             print(f"SMOKE OK {result['variant']} {json.dumps(result.get('chosen', result.get('last')), default=str)[:300]}", flush=True)
         else:
             save_result(f"t24_{result['variant']}", result)
+
+
+# Test 28: four ways to get more from the same data, each one change on mix B 4B, run side by side. The
+# baselines are test 20's data-all-opinions2x (mix B, seed 0) and test 21's mix-b-seed1, so no run repeats them.
+T28 = {
+    "r1-pairs": {"LGM_V4": "/root/general_rows_v4.jsonl"},
+    "r2-ordinal": {"LGM_ORDINAL": "1"},
+    # Weight 1 hurt in test 18; Distribution Shift Alignment (ACL Findings 2026) suggests a lighter touch.
+    "r3-shift": {"LGM_CONTRAST": "0.3"},
+    "r4-shuffle-tta": {"LGM_SHUFFLE": "1", "LGM_TTA": "3"},
+}
+
+
+@app.local_entrypoint()
+def run_t28(variants: str = ",".join(T28), model: str = "Qwen/Qwen3.5-4B-Base", smoke: bool = False) -> None:
+    """Each result is saved the moment it lands. Smoke runs every flag at once to check the code path."""
+    fast = {"LGM_EVAL_BATCH": "64"}
+    if smoke:
+        envs = [("smoke-all", {**MIX_B, **fast, **T28["r1-pairs"], **T28["r2-ordinal"], **T28["r4-shuffle-tta"]})]
+    else:
+        envs = [(v, {**MIX_B, **fast, **T28[v]}) for v in variants.split(",")]
+    for result in sweep_job.starmap([(v, model, e, smoke) for v, e in envs], order_outputs=False, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"FAILED: {result!r}"[:800], flush=True)
+        elif smoke:
+            print(f"SMOKE OK {result['variant']} rows={result['train_rows']} {json.dumps(result.get('chosen'), default=str)[:300]}", flush=True)
+        else:
+            save_result(f"t28_{result['variant']}", result)
+            print(f"SAVED t28_{result['variant']}", flush=True)
 
 
 @app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)

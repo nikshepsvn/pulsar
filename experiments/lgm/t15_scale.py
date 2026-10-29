@@ -90,6 +90,13 @@ def load(rows_v1: str, rows_v2: str, rows_locale: str | None = None, rows_v3: st
     if os.environ.get("LGM_REBAL"):
         train = pd.concat([train, train[train.source == "decisions"]])  # 965 rows is all there is: show them twice
     train = train.sample(frac=1, random_state=1 + SEED)  # a different seed also changes the order rows are seen in
+    if os.environ.get("LGM_V4"):
+        # Test 28: rooms for pairs of traits, pooled from the same raters, on training questions only.
+        extra = pd.read_json(os.environ["LGM_V4"], lines=True)
+        extra = extra[~extra.question.isin(set(val.question))].drop(columns=["n", "kind"])
+        train = pd.concat([train, extra]).sample(frac=1, random_state=1 + SEED)
+    if os.environ.get("LGM_SHUFFLE"):
+        train = shuffle_options(train, SEED)
     if os.environ.get("LGM_ANCHOR"):
         train = add_anchors(train, share=0.5, seed=4)
     if os.environ.get("LGM_GROUP_AUG"):
@@ -361,9 +368,26 @@ def anchored(frozen: pd.DataFrame) -> pd.DataFrame:
     return add_anchors(d, share=1.0, seed=8)
 
 
+def shuffle_options(df: pd.DataFrame, seed: int) -> pd.DataFrame:
+    """Test 28: each row's options in a random order, its shares moved with them, so no letter is favoured."""
+    g = np.random.default_rng(100 + seed)
+    perms = [g.permutation(len(o)) for o in df.options]
+    return df.assign(options=[[o[i] for i in p] for o, p in zip(df.options, perms)],
+                     dist=[[d[i] for i in p] for d, p in zip(df.dist, perms)])
+
+
+def rotate(df: pd.DataFrame, k: int) -> pd.DataFrame:
+    return df.assign(options=[list(o[k % len(o):]) + list(o[:k % len(o)]) for o in df.options])
+
+
 def probs(model, tok, ids, df: pd.DataFrame) -> list[np.ndarray]:
+    """LGM_TTA=k averages over k rotations of the option order (test 28), each turned back before averaging."""
     import t6_global_opinions as t6
-    return t6.predict(model, tok, df.reset_index(drop=True), ids)
+    df = df.reset_index(drop=True)
+    k = int(os.environ.get("LGM_TTA", 1))
+    runs = [t6.predict(model, tok, rotate(df, s), ids) for s in range(k)]
+    out = [np.mean([np.roll(run[i], s % len(df.options[i])) for s, run in enumerate(runs)], axis=0) for i in range(len(df))]
+    return [p / p.sum() for p in out]
 
 
 def sharpen(ps: list[np.ndarray], temp: float) -> list[np.ndarray]:
