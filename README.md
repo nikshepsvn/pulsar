@@ -20,6 +20,7 @@ Two limits matter most:
 | `crates/pulsar-crypto` | BLS signatures/VRF (blst), Pedersen line commitments with double-vote unmasking |
 | `crates/pulsar-node` | Node state machine, simulator, multi-process devnet, light client, benches, attack sims (feature `metal`: GPU mining in the devnet) |
 | `experiments/m0` | Hardness attacks on slice tickets (numpy + Accelerate) |
+| `experiments/lgm` | Tests of LGM-1, a related model; saved outputs only, not rerunnable from this repo (see below) |
 | `docs/m0-verdict.md` | Phase 1: GPU kernel, verification cost, attacks, verdict |
 | `docs/phase2-mvp.md` | Phase 2: devnet, what's real vs stubbed, benchmarks vs targets |
 | `docs/phase3-attacks.md` | Phase 3: attack simulations |
@@ -50,6 +51,15 @@ the browser. `site/src/verify.js` is a line-for-line port of the Rust verifier f
 `dump_ticket` prints every intermediate value so the two can be cross-checked. Mined tickets on
 beacon inputs (156 bytes) and routed jobs' correction tickets (153 bytes) are verified in Rust
 only.
+
+## LGM experiments
+
+`experiments/lgm/` holds tests of LGM-1, a related research model of group opinions and taste (one
+test measures Pulsar-style noise-masked int8 GEMM cost at its layer shapes). They cannot be rerun from this repo alone: most scripts read data files (`$LGM_DATA`,
+for example `general/rows*.jsonl`, `opinionqa/rooms.jsonl`, `general/people_*.jsonl`) and trained
+adapters that are not committed here. The model, its data build and its own results live at
+https://github.com/nikshepsvn/lgm-1. The JSON files in `experiments/lgm/results/` are the saved
+outputs of the runs. The whitepaper and `docs/` do not use them. See `experiments/lgm/README.md`.
 
 ## Licence
 

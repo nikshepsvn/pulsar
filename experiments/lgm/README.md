@@ -1,7 +1,25 @@
 # LGM experiments
 
-Tests of the LGM network design (`pulsar-site/notes/2026-10-27-lgm-network.html`) on public data,
-with no chain involved. Results land in `results/`.
+Tests of the LGM design on public data, with no chain involved. Results land in `results/`.
+
+## Not rerunnable from this repo alone
+
+- The model (LGM-1), its data build and its own results live at https://github.com/nikshepsvn/lgm-1.
+  This folder is a snapshot of the scripts and outputs from that work.
+- The data is not committed here. Tests 1–9 use public datasets you download yourself (below) or
+  simulation.
+  Tests 10 and later also read built files under `$LGM_DATA` (`general/rows*.jsonl`,
+  `general/norms990_locale.jsonl`, `general/people_*.jsonl`, `opinionqa/rooms.jsonl`) and LoRA
+  adapters saved on a Modal volume, none of which are here. Some build scripts are here
+  (`t10_general.py build`, `t14_data.py`, `t19_data.py`, `t22_opinionqa.py`, `t24_people.py`,
+  `t28_data.py`), but the runs were not checked for rebuilding byte for byte from them.
+- Some tests call paid outside services (Modal GPUs, OpenRouter, TypeSafe) and need your own keys.
+- The files in `results/` (`t1_movielens.json` … `t29_probe.json`) are the saved outputs of the runs
+  that were made. They are records, not something this repo can regenerate as is.
+- Each dataset keeps its own licence (for example GlobalOpinionQA is CC BY-NC-SA 4.0 and MovieLens-1M
+  is research use only); outputs derived from them carry those terms.
+- `results/t29_probe.json` holds question text copied from these public datasets, which can include
+  personal details that appear in the original data.
 
 | Script | Question | Data |
 |---|---|---|
