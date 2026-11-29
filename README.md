@@ -3,6 +3,16 @@
 Research prototype of a low-latency L1 secured by useful GPU work (matrix multiplication).
 Local only: no token, no testnet, no mainnet, no real funds or keys.
 
+Two limits matter most:
+
+- **Slice-ticket security is unproven.** It rests on the assumption that a slice ticket cannot be
+  produced much more cheaply than by doing the multiply. No attack we tried on the final layout beat
+  honest work, but there is no reduction to a known hardness assumption (`docs/m0-verdict.md`,
+  `research/hardness.md`).
+- **The jury's zero-knowledge seal proof is a stub.** A single devnet-wide trusted attester key
+  checks the private witness and signs in its place (`crates/pulsar-node/src/jury.rs`,
+  `crates/pulsar-node/src/params.rs`, `attester()`). It models a sound proof; it is not one.
+
 | Path | What |
 |---|---|
 | `crates/pulsar-core` | Slice-ticket puzzle: noise, commitments, slices, folds, verifier; `telescoped` (Construction T, the mined correction) |
