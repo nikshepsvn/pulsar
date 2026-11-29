@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this code or its results, please cite it as below."
+type: software
+title: "Pulsar: a research prototype of a low-latency L1 secured by useful GPU work"
+abstract: >-
+  Research prototype of a low-latency L1 secured by useful GPU work (matrix
+  multiplication), in Rust and Metal, with a whitepaper generated from the
+  result files in docs/results. Local only: no token, no testnet, no mainnet.
+  Slice-ticket security rests on an unproven hardness assumption, and the
+  jury's zero-knowledge seal proof is a stub.
+authors:
+  - family-names: Saravanan
+    given-names: Nikshep
+repository-code: "https://github.com/nikshepsvn/pulsar"
+license: MIT
+keywords:
+  - proof of useful work
+  - matrix multiplication
+  - consensus
+  - BFT
+  - verifiable computation
+  - light client
