@@ -39,3 +39,7 @@ the browser. `site/src/verify.js` is a line-for-line port of the Rust verifier f
 `dump_ticket` prints every intermediate value so the two can be cross-checked. Mined tickets on
 beacon inputs (156 bytes) and routed jobs' correction tickets (153 bytes) are verified in Rust
 only.
+
+## Licence
+
+MIT, see `LICENSE`.
