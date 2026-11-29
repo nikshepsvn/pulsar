@@ -212,7 +212,7 @@ def main() -> None:
     for img in IMAGES + POSTERS:
         shutil.copy(SITE / "img" / img, DIST / "img" / img)
     (DIST / "index.html").write_text(out)
-    # The Artifact host wraps the page in this skeleton; local checks use the same wrapper.
+    # The page host wraps the page in this skeleton; local checks use the same wrapper.
     skeleton = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>body{margin:0;font:14px system-ui}img{max-width:100%}</style>'
     (DIST / "preview.html").write_text(skeleton + "</head><body>" + out + "</body></html>")
     print(f"wrote {DIST / 'index.html'} ({len(out):,} bytes), {len(data['replay'])} replay blocks")

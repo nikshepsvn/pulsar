@@ -20,8 +20,8 @@ Competitor test: "Every [beam] is a block" doesn't work for Solana or Pearl; it 
 Check a real 33.5 KB slice ticket on this device: the page runs the verifier (BLAKE3, Merkle openings, noise regeneration, one 64×64×256 product, fold, hash) and reports the verdict and the time it took. Examples tamper with it: flip one input byte, claim a different slice, change the beacon. Fallback without script: the measured numbers.
 
 ## Redraws
-- Type: Sentient (Fontshare) → Newsreader (Google Fonts). Reason: the Artifact CSP allows fonts only from Google Fonts.
-- Palette: mustard flood → near-black ground, starlight ink, one ice-blue accent. Reason: the owner prefers accent colour on a readable neutral surface over a full flood (saved preference), and the subject's own colours are the night sky.
+- Type: Sentient (Fontshare) → Newsreader (Google Fonts). Reason: the page host's content policy allows fonts only from Google Fonts.
+- Palette: mustard flood → near-black ground, starlight ink, one ice-blue accent. Reason: an accent on a readable neutral surface reads better than a full flood, and the subject's own colours are the night sky.
 
 ## Argument (claim → proof)
 - Hero: every pulse of the beam is a final block → measured devnet finality.
