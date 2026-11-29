@@ -18,8 +18,9 @@ Tests of the LGM design on public data, with no chain involved. Results land in 
   that were made. They are records, not something this repo can regenerate as is.
 - Each dataset keeps its own licence (for example GlobalOpinionQA is CC BY-NC-SA 4.0 and MovieLens-1M
   is research use only); outputs derived from them carry those terms.
-- `results/t29_probe.json` holds question text copied from these public datasets, which can include
-  personal details that appear in the original data.
+- `results/t29_probe.json` no longer holds question text: it was removed on 2026-11-29 and replaced by a
+  short hash per row, because the source datasets hold real people's messages that can carry personal
+  details. Sources, groups, answer shares and predictions are unchanged.
 
 | Script | Question | Data |
 |---|---|---|

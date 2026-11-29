@@ -8,6 +8,8 @@
            answer for everyone: p ∝ p(a) · p(b) / p(all). Scored on pair rooms from held-out questions, against
            asking LGM about the pair directly.
 """
+import hashlib
+
 import numpy as np
 import pandas as pd
 import torch
@@ -108,6 +110,10 @@ def run(rows: tuple[str, str, str, str], pairs_path: str, adapter: str) -> dict:
     width = len(ids)
     out = {"bench": bench[["source", "set", "group", "question"]].to_dict(orient="list"),
            "bench_dist": [list(map(float, d)) for d in bench.dist]}
+    # The saved file is public: keep a hash of each question, not its text. The source datasets hold
+    # real people's messages, which can carry personal details.
+    out["bench"]["question"] = ["sha256:" + hashlib.sha256(q.encode("utf-8")).hexdigest()[:16]
+                                for q in out["bench"]["question"]]
 
     # Probe on LGM: a correction to its own letter scores, learned on validation rooms.
     h_val, l_val = features(model, tok, ids, val)
