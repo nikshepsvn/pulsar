@@ -15,6 +15,8 @@ import modal
 
 HERE = Path(__file__).parent
 app = modal.App("lgm-tests")
+# Data lives outside the repo; set LGM_DATA, or put it in experiments/lgm/data/.
+LOCAL_DATA = Path(os.environ.get("LGM_DATA", HERE / "data"))
 cache = modal.Volume.from_name("lgm-hf-cache", create_if_missing=True)
 image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -23,30 +25,29 @@ image = (
     .pip_install("unsloth")
     .env({"HF_HOME": "/cache/hf", "TOKENIZERS_PARALLELISM": "false"})
     .add_local_python_source("common", "t6_global_opinions", "t10_general", "t12_frontier", "t15_scale", "t22_opinionqa", "t29_probe")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "rows.jsonl"),
                     "/root/general_rows.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v2.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "rows_v2.jsonl"),
                     "/root/general_rows_v2.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "norms990_locale.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "norms990_locale.jsonl"),
                     "/root/norms990_locale.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v3.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "rows_v3.jsonl"),
                     "/root/general_rows_v3.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "opinionqa" / "rooms.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "opinionqa" / "rooms.jsonl"),
                     "/root/opinionqa_rooms.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_train.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "people_train.jsonl"),
                     "/root/people_train.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_sim.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "people_sim.jsonl"),
                     "/root/people_sim.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_hist_train.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "people_hist_train.jsonl"),
                     "/root/people_hist_train.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "people_hist_sim.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "people_hist_sim.jsonl"),
                     "/root/people_hist_sim.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v4.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "rows_v4.jsonl"),
                     "/root/general_rows_v4.jsonl")
-    .add_local_file(str(Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data")) / "general" / "rows_v4_test.jsonl"),
+    .add_local_file(str(LOCAL_DATA / "general" / "rows_v4_test.jsonl"),
                     "/root/general_rows_v4_test.jsonl")
 )
-LOCAL_DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
 
 
 @app.function(image=image, gpu="H100", volumes={"/cache": cache}, timeout=3 * 3600)

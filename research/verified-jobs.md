@@ -1035,7 +1035,7 @@ A phone can therefore audit a job before downloading C, or sample historical job
 ## Appendix B: experiments that were run
 
 **Environment.**
-- Scripts in `/private/tmp/claude-501/verified-jobs/exp/` (scratch, outside the repo).
+- Scripts in `<scratch>/verified-jobs/exp/` (scratch, outside the repo).
 - `nice -n 19`, single-threaded BLAS (`OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1`), numpy, `python3 -I`.
 - Each run took under 10 s. No GPU, cargo or benchmark was used.
 

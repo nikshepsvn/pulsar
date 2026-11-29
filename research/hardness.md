@@ -537,11 +537,11 @@ the unit, and Conjectures F, CDP and Z as what remains. In Table 1, the PermPath
 
 Scratch scripts, not in the repo; each is short and dependency-free apart from numpy:
 
-- `/private/tmp/claude-501/-Users-nikshepsvn/f16ef1d4-d1d3-48c5-86f9-77d036581412/scratchpad/hardness/check_structure.py`
+- `<scratch>/hardness/check_structure.py`
   covers Lemma 1, Lemma 2, the ranges, zero density, lane disjointness and fmix32 bit dependence.
-- `/private/tmp/claude-501/-Users-nikshepsvn/f16ef1d4-d1d3-48c5-86f9-77d036581412/scratchpad/hardness/check_attacks.py`
+- `<scratch>/hardness/check_attacks.py`
   covers the forest attack, the ranks per layout and the Gram identity.
-- `/private/tmp/claude-501/-Users-nikshepsvn/f16ef1d4-d1d3-48c5-86f9-77d036581412/scratchpad/hardness/als_rank.py`
+- `<scratch>/hardness/als_rank.py`
   covers Proposition 4 and §9.2. Arguments are `s m ranks [r]`, for example `17 4 28,32,36 8`.
 
 Run them with `OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 nice -n 19 python3 <script>`; the

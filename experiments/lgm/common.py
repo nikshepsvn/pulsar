@@ -5,7 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-DATA = Path(os.environ.get("LGM_DATA", "/private/tmp/claude-501/-Users-nikshepsvn/15c34de1-8f6e-4c5c-92d1-bb7b06a5a370/scratchpad/data"))
+# Data lives outside the repo; set LGM_DATA, or put it in experiments/lgm/data/.
+DATA = Path(os.environ.get("LGM_DATA", Path(__file__).parent / "data"))
 RESULTS = Path(__file__).parent / "results"
 
 
