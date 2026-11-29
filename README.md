@@ -41,7 +41,8 @@ cargo build --release -p pulsar-node --features metal --bins
 ./target/release/m0_gpu --n 4096 --s 288 --telescoped 1   # Construction T vs pure mining on the GPU
 python3 paper/build.py                                 # paper/whitepaper.html
 cargo run --release -p pulsar-core --example dump_ticket > site/ticket.json
-python3 site/build.py --whitepaper <url> --blueprint <url>   # site/dist/ (needs npx for esbuild)
+python3 site/build.py --whitepaper https://github.com/nikshepsvn/pulsar/tree/main/paper \
+  --blueprint https://github.com/nikshepsvn/pulsar/tree/main/research   # site/dist/ (needs npx for esbuild)
 ```
 
 The landing page verifies a real design-size job ticket (the kind that carries its inputs) in

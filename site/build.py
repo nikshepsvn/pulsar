@@ -3,7 +3,9 @@
 Every figure on the page comes from a result file, so the page can't drift from the runs.
 The JS (verifier + page behaviour) is bundled with esbuild and inlined; pictures stay as files.
 
-Usage: python3 site/build.py --whitepaper <url> --blueprint <url>   (writes site/dist/)
+Usage: python3 site/build.py --whitepaper <whitepaper link> --blueprint <design notes link>   (writes site/dist/)
+  e.g. --whitepaper https://github.com/nikshepsvn/pulsar/tree/main/paper
+       --blueprint https://github.com/nikshepsvn/pulsar/tree/main/research
 """
 
 from __future__ import annotations
